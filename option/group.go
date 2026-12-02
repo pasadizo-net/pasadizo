@@ -41,5 +41,6 @@ type FallbackOutboundOptions struct {
 	RecoverAfter              uint16             `json:"recover_after,omitempty"`
 	Lazy                      []string           `json:"lazy,omitempty" reference:"outbound"`
 	StallTimeout              badoption.Duration `json:"stall_timeout,omitempty"`
+	RaceDelay                 badoption.Duration `json:"race_delay,omitempty"`
 	InterruptExistConnections bool               `json:"interrupt_exist_connections,omitempty"`
 }

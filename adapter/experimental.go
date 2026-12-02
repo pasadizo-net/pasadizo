@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"net"
 	"time"
 
 	E "github.com/sagernet/sing/common/exceptions"
@@ -171,6 +172,19 @@ type DestinationOutboundGroup interface {
 type ConnectionFailureReporter interface {
 	OutboundGroup
 	ReportConnectionFailure(network string, member Outbound, destination M.Socksaddr, err error)
+}
+
+// RaceOutboundGroup is an OutboundGroup that can open a TCP connection through
+// more than one of its members at a time and keep the first that opens, so
+// that a member that died between two tests does not hold a new connection.
+type RaceOutboundGroup interface {
+	OutboundGroup
+	// RaceDelay is how long one member may take before the next one is
+	// dialed beside it; zero when the group does not race.
+	RaceDelay() time.Duration
+	// RaceDial opens a TCP connection to the destination, with dial for the
+	// dial through one member, and returns the member that carries it.
+	RaceDial(ctx context.Context, destination M.Socksaddr, dial func(ctx context.Context, member Outbound) (net.Conn, error)) (net.Conn, Outbound, error)
 }
 
 // TransportStats are the counters of one transport connection that an

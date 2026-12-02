@@ -34,6 +34,7 @@ func RegisterURLTest(registry *outbound.Registry) {
 
 var (
 	_ adapter.OutboundGroup           = (*URLTest)(nil)
+	_ adapter.RaceOutboundGroup       = (*URLTest)(nil)
 	_ adapter.InterfaceUpdateListener = (*URLTest)(nil)
 	_ adapter.Referrer                = (*URLTest)(nil)
 )
@@ -56,6 +57,8 @@ type URLTest struct {
 	fallback                     *fallbackStrategy
 	lazy                         []string
 	stallTimeout                 time.Duration
+	raceDelay                    time.Duration
+	raceBreaker                  *failureBreaker
 	listeners                    healthListeners
 }
 
@@ -227,6 +230,9 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 	if outbound == nil {
 		return nil, E.New("missing supported outbound")
 	}
+	if s.raceDelay > 0 && N.NetworkName(network) == N.NetworkTCP && len(s.group.raceMembers(N.NetworkTCP)) > 1 {
+		return s.raceDialContext(ctx, network, destination)
+	}
 	conn, err := s.metrics.DialContext(ctx, outbound, network, destination)
 	if err == nil {
 		return s.group.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
@@ -237,6 +243,24 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 		s.PerformUpdateCheck()
 	}
 	return nil, err
+}
+
+// raceDialContext is DialContext for a group that races. A dial that lost
+// the race and was canceled for it is not recorded as a failed dial.
+func (s *URLTest) raceDialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	conn, _, err := s.RaceDial(ctx, destination, func(ctx context.Context, member adapter.Outbound) (net.Conn, error) {
+		start := time.Now()
+		conn, err := member.DialContext(ctx, network, destination)
+		if err == nil || ctx.Err() == nil {
+			s.metrics.ObserveDial(member.Tag(), start, err)
+		}
+		return conn, err
+	})
+	if err != nil {
+		s.logger.ErrorContext(ctx, err)
+		return nil, err
+	}
+	return s.group.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
 }
 
 func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {

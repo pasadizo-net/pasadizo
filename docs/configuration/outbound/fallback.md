@@ -23,6 +23,7 @@ icon: material/new-box
   "recover_after": 3,
   "lazy": [],
   "stall_timeout": "",
+  "race_delay": "",
   "interrupt_exist_connections": false
 }
 ```
@@ -88,6 +89,26 @@ An outbound that keeps its own transport connection to its server, which today i
 QUIC acknowledges every packet that asks for it, and an idle connection sends a keep alive that asks, so on a path that works packets always come back. A single packet without an answer does not count, since some packets are never answered: the connection has to keep sending. The check reads the connection's counters and sends nothing, so it costs no traffic and finds a dead path between two URL tests, also while no connection is being opened. With several connections (`connections` on the Hysteria2 outbound), the outbound is unavailable when all of them have stalled. Outbounds of other types are not affected.
 
 On a line that loses packets, a short time can call a working path dead: a keep alive and its retransmissions can all be lost. The outbound then comes back with its next URL test.
+
+#### race_delay
+
+Races the outbounds for a new TCP connection: the selected outbound is dialed first, and when it has not opened the connection within this time, the next available outbound is dialed beside it, and so on down the list with the same time between two outbounds. The first outbound that opens the connection carries it. The other dials are canceled, and a connection one of them still opens is closed. Disabled if empty; `500ms` is a good start, and it must be at least `10ms`.
+
+Without it, when the selected outbound dies between two tests, every new connection waits on it until the next test finds it. With it, a new connection waits `race_delay` and then opens through the next outbound. This is Happy Eyeballs ([draft-ietf-happy-happyeyeballs-v3](https://datatracker.ietf.org/doc/draft-ietf-happy-happyeyeballs-v3/)) with the outbounds in place of the addresses.
+
+The outbounds a connection races over are the selected one, then the available outbounds after it in the list, then those before it. An outbound whose last test failed takes no part, and neither does a `lazy` outbound that is not being tested, so a metered backup still costs no traffic while the outbounds before it work. Until the first test round has finished, every outbound that is tested takes part.
+
+A dial that fails starts the next outbound at once, and that outbound is unavailable until its next successful test, as after a failed connection without a race. The connection fails only when every dial failed, with the last error. An outbound whose server answered that it could not reach the destination has not failed: no further outbound is started for that connection, and the outbound stays available.
+
+An outbound that was dialed before the winner and had no answer when the winner opened the connection has lost the race. One lost race changes nothing: the destination may be slow through that outbound alone. An outbound that loses for `3` different destinations within `10s` is unavailable until its next successful test, and the next outbound is selected. So one race changes neither the selected outbound nor what the [group webhook](/configuration/experimental/group-webhook/) reports.
+
+Choose a time well above the usual time the first outbound takes to open a connection, or a second outbound is dialed for many connections that did not need it, which costs a handshake on that outbound each time.
+
+A race tells a dead outbound from a working one only when the outbound's dial waits for its server. That holds for outbounds over TCP and TLS, such as Trojan, VLESS, VMess, Shadowsocks, NaiveProxy and AnyTLS, which connect to their server for each connection: the option helps most with these. A Hysteria2 or TUIC outbound opens a stream on the QUIC connection it already has without a round trip, so on a dead path its dial succeeds at once, wins the race, and the connection then has no answer. The race sees such an outbound fail only while it has to open a new QUIC connection. Use `stall_timeout` for these.
+
+Packet connections (UDP) are not raced. An outbound that is a `loadbalance` group takes part, but its health is left to its own tests and circuit breaker.
+
+The connection of an outbound that won a race while another outbound was selected belongs to the group like any other: it is interrupted with the others when the selected outbound changes and `interrupt_exist_connections` is set, and the Clash API shows it with the outbound that was selected.
 
 #### interrupt_exist_connections
 
