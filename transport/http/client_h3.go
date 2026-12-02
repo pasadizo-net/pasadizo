@@ -16,7 +16,6 @@ import (
 	"github.com/pasadizo-net/pasadizo/common/concealedauth"
 	"github.com/pasadizo-net/pasadizo/common/httpclient"
 	sTLS "github.com/pasadizo-net/pasadizo/common/tls"
-	C "github.com/pasadizo-net/pasadizo/constant"
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/quic-go/http3"
 	"github.com/sagernet/sing-quic"
@@ -119,7 +118,7 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
 	var quicConn *quic.Conn
 	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(ctx), N.NetworkUDP, c.server)
 	if err == nil {
-		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig)
+		quicConn, err = qtls.DialEarly(ctx, rawConn, c.tlsConfig, c.quicConfig, nil)
 		if err != nil {
 			rawConn.Close()
 		} else {
@@ -169,8 +168,6 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
 		if err != nil {
 			return nil, nil, err
 		}
-		ctx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
-		defer cancel()
 		if extendedConnect {
 			select {
 			case <-conn.ReceivedSettings():
@@ -230,8 +227,6 @@ func (c *http3ClientImpl) openStream(ctx context.Context, request *http.Request,
 	if err != nil {
 		return nil, nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
-	defer cancel()
 	stop := context.AfterFunc(ctx, func() {
 		stream.CancelRead(0)
 		stream.CancelWrite(0)
