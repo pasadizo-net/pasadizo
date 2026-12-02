@@ -12164,6 +12164,9 @@
             "stall_timeout": {
               "$ref": "#/$defs/Duration"
             },
+            "race_delay": {
+              "$ref": "#/$defs/Duration"
+            },
             "interrupt_exist_connections": {
               "type": "boolean"
             }

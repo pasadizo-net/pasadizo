@@ -111,19 +111,9 @@ func (m *ConnectionManager) TrackPacketConn(conn net.PacketConn) net.PacketConn 
 
 func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
 	ctx = adapter.WithContext(ctx, &metadata)
-	var (
-		remoteConn net.Conn
-		err        error
-	)
-	dialStart := time.Now()
-	if parallelDialer, isParallel := this.(dialer.ParallelNetworkDialer); isParallel {
-		remoteConn, err = parallelDialer.DialParallelNetwork(ctx, N.NetworkTCP, metadata.Destination, metadata.DestinationAddresses, metadata.NetworkStrategy, metadata.FallbackDelay)
-	} else if len(metadata.DestinationAddresses) > 0 {
-		remoteConn, err = N.DialSerial(ctx, this, N.NetworkTCP, metadata.Destination, metadata.DestinationAddresses)
-	} else {
-		remoteConn, err = this.DialContext(ctx, N.NetworkTCP, metadata.Destination)
-	}
-	m.observeDial(this, dialStart, err)
+	// usedChain is the outbound chain the connection went through, which a
+	// race can change from the one that was resolved
+	remoteConn, usedChain, err := m.dialConnection(ctx, this, &metadata)
 	if err != nil {
 		m.metrics.InboundError(metadata.Inbound, err)
 		var remoteString string
@@ -155,8 +145,10 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 	// so with them the first byte is watched around the wrapper. Without
 	// them it is watched here, before a splice can take the connection.
 	watchWrapped := metadata.TLSFragment || metadata.TLSRecordFragment || metadata.TLSSpoof != ""
+	watchMetadata := metadata
+	watchMetadata.OutboundChain = usedChain
 	if !watchWrapped {
-		remoteConn = m.watchFirstByte(metadata, remoteConn)
+		remoteConn = m.watchFirstByte(watchMetadata, remoteConn)
 	}
 	if metadata.FairShare != nil {
 		conn = metadata.FairShare.NewConn(conn, metadata.Source.Addr)
@@ -188,7 +180,7 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		remoteConn = spoofConn
 	}
 	if watchWrapped {
-		remoteConn = m.watchFirstByte(metadata, remoteConn)
+		remoteConn = m.watchFirstByte(watchMetadata, remoteConn)
 	}
 	var done atomic.Bool
 	if closed, _ := m.kickWriteHandshake(ctx, remoteConn, conn, false, true, &done, onClose); closed {
@@ -332,6 +324,70 @@ func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dial
 	var done atomic.Bool
 	go m.packetConnectionCopy(ctx, conn, destination, false, &done, onClose)
 	go m.packetConnectionCopy(ctx, destination, conn, true, &done, onClose)
+}
+
+// dialOutbound opens the remote TCP connection through one dialer.
+func dialOutbound(ctx context.Context, this N.Dialer, metadata *adapter.InboundContext) (net.Conn, error) {
+	if parallelDialer, isParallel := this.(dialer.ParallelNetworkDialer); isParallel {
+		return parallelDialer.DialParallelNetwork(ctx, N.NetworkTCP, metadata.Destination, metadata.DestinationAddresses, metadata.NetworkStrategy, metadata.FallbackDelay)
+	} else if len(metadata.DestinationAddresses) > 0 {
+		return N.DialSerial(ctx, this, N.NetworkTCP, metadata.Destination, metadata.DestinationAddresses)
+	}
+	return this.DialContext(ctx, N.NetworkTCP, metadata.Destination)
+}
+
+// raceGroup returns the first group in an outbound chain that races its
+// members for a new connection, with its index, or nil.
+func raceGroup(chain []adapter.Outbound) (adapter.RaceOutboundGroup, int) {
+	for index, it := range chain[:max(len(chain)-1, 0)] {
+		if group, isRaceGroup := it.(adapter.RaceOutboundGroup); isRaceGroup && group.RaceDelay() > 0 {
+			return group, index
+		}
+	}
+	return nil, -1
+}
+
+// dialConnection opens the remote TCP connection of a routed connection and
+// returns the outbound chain it went through.
+//
+// A routed connection is dialed through the last outbound of its chain, not
+// through the groups before it, so a group that races its members is asked
+// here to run the race. The member the chain was resolved with is dialed as
+// before, through this. Another member is dialed as itself, with a chain
+// that ends at it in its own copy of the metadata, since the dials of a race
+// run at the same time. A dial that lost the race and was canceled for it is
+// not recorded as a failed dial.
+func (m *ConnectionManager) dialConnection(ctx context.Context, this N.Dialer, metadata *adapter.InboundContext) (net.Conn, []adapter.Outbound, error) {
+	chain := metadata.OutboundChain
+	group, groupIndex := raceGroup(chain)
+	if group == nil {
+		dialStart := time.Now()
+		remoteConn, err := dialOutbound(ctx, this, metadata)
+		m.observeDial(this, dialStart, err)
+		return remoteConn, chain, err
+	}
+	selected := chain[groupIndex+1]
+	remoteConn, winner, err := group.RaceDial(ctx, metadata.Destination, func(ctx context.Context, member adapter.Outbound) (net.Conn, error) {
+		var memberDialer N.Dialer = this
+		memberMetadata := metadata
+		if member != selected {
+			memberDialer = member
+			memberCopy := *metadata
+			memberCopy.OutboundChain = append(slices.Clone(chain[:groupIndex+1]), member)
+			memberMetadata = &memberCopy
+			ctx = adapter.WithContext(ctx, memberMetadata)
+		}
+		dialStart := time.Now()
+		conn, dialErr := dialOutbound(ctx, memberDialer, memberMetadata)
+		if dialErr == nil || ctx.Err() == nil {
+			m.observeDial(memberDialer, dialStart, dialErr)
+		}
+		return conn, dialErr
+	})
+	if err != nil || winner == selected {
+		return remoteConn, chain, err
+	}
+	return remoteConn, append(slices.Clone(chain[:groupIndex+1]), winner), nil
 }
 
 // reportConnectionFailure tells the groups in the connection's outbound chain

@@ -44,10 +44,18 @@ func NewFallback(ctx context.Context, router adapter.Router, logger log.ContextL
 		fallback:                     newFallbackStrategy(recoverAfter),
 		lazy:                         options.Lazy,
 		stallTimeout:                 time.Duration(options.StallTimeout),
+		raceDelay:                    time.Duration(options.RaceDelay),
 	}
 	err := checkStallTimeout(outbound.stallTimeout)
 	if err != nil {
 		return nil, err
+	}
+	err = checkRaceDelay(outbound.raceDelay)
+	if err != nil {
+		return nil, err
+	}
+	if outbound.raceDelay > 0 {
+		outbound.raceBreaker = newFailureBreaker(raceFailureThreshold, raceFailureWindow)
 	}
 	if len(outbound.tags) == 0 {
 		return nil, E.New("missing tags")
