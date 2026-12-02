@@ -15,6 +15,7 @@ V2Ray Transport 是 v2ray 发明的一组私有协议，并污染了其他协议
 * QUIC
 * gRPC
 * HTTPUpgrade
+* XHTTP（[仅英文文档](/configuration/shared/v2ray-transport/#xhttp)）
 
 !!! warning "与 v2ray-core 的区别"
 

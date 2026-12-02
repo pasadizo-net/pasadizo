@@ -44,6 +44,7 @@ Pasadizo ("secret passage" in Spanish) is a proxy platform derived from [sing-bo
 | Concealed HTTP Authentication (RFC 9729) on the HTTP inbound and outbound and the MASQUE server and client: a key bound to the TLS session instead of a password, and a decoy answer instead of `401` or `407` | `concealed_auth` | [docs/configuration/shared/concealed-auth.md](../docs/configuration/shared/concealed-auth.md) |
 | Sources that need no password on the HTTP inbound | `auth_exempt_source_ip_cidr` | [docs/configuration/inbound/http.md](../docs/configuration/inbound/http.md#auth_exempt_source_ip_cidr) |
 | The timeout of one URL test of a `urltest` group | `"timeout"` on a `urltest` outbound | [docs/configuration/outbound/urltest.md](../docs/configuration/outbound/urltest.md#timeout) |
+| `xhttp` V2Ray transport: the `packet-up` mode of Xray-core's XHTTP, client and server, for VLESS, Trojan and VMess through a CDN that buffers request bodies (one streaming GET response down, numbered POST requests up) | `"transport": {"type": "xhttp"}` | [docs/configuration/shared/v2ray-transport.md](../docs/configuration/shared/v2ray-transport.md#xhttp) |
 | Cloudflare WARP mode for the MASQUE client (incomplete: the QUIC library still refuses the extended CONNECT) | `masque-client` endpoint | [docs/configuration/endpoint/masque-client.md](../docs/configuration/endpoint/masque-client.md) |
 
 Each feature is one commit on top of upstream, so it can be read, reverted or offered upstream on its own.
@@ -69,6 +70,7 @@ TCP Brutal on a multiplexed connection is not in the workflow, because it needs 
 What only Pasadizo reads. Upstream decodes a configuration strictly, so each of these makes upstream refuse the whole file (`json: unknown field` or `unknown outbound type`), while Pasadizo reads every upstream file:
 
 - Outbound types `loadbalance`, `fallback` and `gost`.
+- The V2Ray transport type `xhttp`.
 - `experimental.metrics` and `experimental.group_webhook`.
 - `careful_resume` and `connections` on `hysteria2`; `timeout` on `urltest`; `fair_share` in a route action; `auth_exempt_source_ip_cidr` and `concealed_auth` on `http`; `concealed_auth`, `address` and `warp` on the MASQUE endpoints.
 - ECH in the PEM format of RFC 9934. Upstream reads only `ECH CONFIGS` and `ECH KEYS`. An `ECHCONFIG` block holds the same bytes as an `ECH CONFIGS` block, so rename its label for an upstream client. An RFC 9934 server key cannot be renamed; for an upstream server, use a key from `pasadizo generate ech-keypair` without `--format`.
