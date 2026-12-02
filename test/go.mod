@@ -232,6 +232,6 @@ require (
 	zombiezen.com/go/capnproto2 v2.18.2+incompatible // indirect
 )
 
-replace github.com/sagernet/sing-quic => github.com/pasadizo-net/sing-quic v0.0.0-20261202195422-1be66a1e9f3f
+replace github.com/sagernet/sing-quic => github.com/pasadizo-net/sing-quic v0.0.0-20261202224938-ba5a0f4058cd
 
 replace github.com/sagernet/quic-go => github.com/pasadizo-net/quic-go v0.0.0-20261202195202-a8668905c46d
