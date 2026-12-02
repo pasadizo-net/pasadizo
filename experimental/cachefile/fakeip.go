@@ -5,8 +5,8 @@ import (
 	"net/netip"
 	"os"
 
+	"github.com/pasadizo-net/pasadizo/adapter"
 	"github.com/sagernet/bbolt"
-	"github.com/sagernet/sing-box/adapter"
 )
 
 const fakeipBucketPrefix = "fakeip_"

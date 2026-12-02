@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	C "github.com/sagernet/sing-box/constant"
-	"github.com/sagernet/sing-box/experimental/deprecated"
+	C "github.com/pasadizo-net/pasadizo/constant"
+	"github.com/pasadizo-net/pasadizo/experimental/deprecated"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/service"
 
