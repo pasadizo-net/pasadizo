@@ -18839,6 +18839,80 @@
             "type"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "xhttp"
+            },
+            "host": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "packet-up"
+              ]
+            },
+            "headers": {
+              "$ref": "#/$defs/HTTPHeader"
+            },
+            "x_padding_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+(-\\d+)?$"
+                }
+              ]
+            },
+            "no_sse_header": {
+              "type": "boolean"
+            },
+            "sc_max_each_post_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+(-\\d+)?$"
+                }
+              ]
+            },
+            "sc_min_posts_interval_ms": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "string",
+                  "pattern": "^\\d+(-\\d+)?$"
+                }
+              ]
+            },
+            "sc_max_buffered_posts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
         }
       ]
     },
