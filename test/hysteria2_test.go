@@ -15,24 +15,27 @@ import (
 
 func TestHysteria2Self(t *testing.T) {
 	t.Run("self", func(t *testing.T) {
-		testHysteria2Self(t, "", false)
+		testHysteria2Self(t, "", false, false)
 	})
 	t.Run("self-salamander", func(t *testing.T) {
-		testHysteria2Self(t, "password", false)
+		testHysteria2Self(t, "password", false, false)
 	})
 	t.Run("self-hop", func(t *testing.T) {
-		testHysteria2Self(t, "", true)
+		testHysteria2Self(t, "", true, false)
 	})
 	t.Run("self-hop-salamander", func(t *testing.T) {
-		testHysteria2Self(t, "password", true)
+		testHysteria2Self(t, "password", true, false)
+	})
+	t.Run("self-brutal-policing-aware", func(t *testing.T) {
+		testHysteria2Self(t, "", false, true)
 	})
 }
 
 func TestHysteria2Hop(t *testing.T) {
-	testHysteria2Self(t, "password", true)
+	testHysteria2Self(t, "password", true, false)
 }
 
-func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool) {
+func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, brutalPolicingAware bool) {
 	_, certPem, keyPem := createSelfSignedCertificate(t, "example.org")
 	var obfs *option.Hysteria2Obfs
 	if salamanderPassword != "" {
@@ -82,6 +85,7 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool) {
 							KeyPath:         keyPem,
 						},
 					},
+					BrutalPolicingAware: brutalPolicingAware,
 				},
 			},
 		},
@@ -103,6 +107,8 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool) {
 					DownMbps:    100,
 					Obfs:        obfs,
 					Password:    "password",
+
+					BrutalPolicingAware: brutalPolicingAware,
 					OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 						TLS: &option.OutboundTLSOptions{
 							Enabled:         true,

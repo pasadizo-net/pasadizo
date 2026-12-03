@@ -215,6 +215,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		RealmOptions:          realmOptions,
 		Multipath:             options.Multipath != nil && options.Multipath.Enabled,
 		CarefulResume:         inbound.carefulResume,
+		BrutalPolicingAware:   options.BrutalPolicingAware,
 	})
 	if err != nil {
 		return nil, err
