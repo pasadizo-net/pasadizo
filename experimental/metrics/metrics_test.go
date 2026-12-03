@@ -243,7 +243,7 @@ sing_box_brutal_budget_rate_bytes_per_second{budget="odd \"name\""} 0
 # TYPE sing_box_brutal_budget_senders gauge
 sing_box_brutal_budget_senders{budget="house"} 10
 sing_box_brutal_budget_senders{budget="odd \"name\""} 0
-# HELP sing_box_brutal_budget_demand_bytes_per_second What the senders of the budget would send without it, as its last split estimated from what they sent.
+# HELP sing_box_brutal_budget_demand_bytes_per_second What the senders of the budget would send without it, with headroom, as its last split estimated from what they sent.
 # TYPE sing_box_brutal_budget_demand_bytes_per_second gauge
 sing_box_brutal_budget_demand_bytes_per_second{budget="house"} 47500000
 sing_box_brutal_budget_demand_bytes_per_second{budget="odd \"name\""} 0

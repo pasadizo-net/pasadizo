@@ -28,7 +28,7 @@ func writeBudgetMetrics(w *metricsWriter, budgets []budgetMetrics) {
 		func(budget budgetMetrics) uint64 { return budget.Rate })
 	write("sing_box_brutal_budget_senders", "gauge", "Brutal senders in the budget, one per QUIC connection or path that names it.",
 		func(budget budgetMetrics) uint64 { return uint64(budget.Senders) })
-	write("sing_box_brutal_budget_demand_bytes_per_second", "gauge", "What the senders of the budget would send without it, as its last split estimated from what they sent.",
+	write("sing_box_brutal_budget_demand_bytes_per_second", "gauge", "What the senders of the budget would send without it, with headroom, as its last split estimated from what they sent.",
 		func(budget budgetMetrics) uint64 { return budget.Demand })
 	write("sing_box_brutal_budget_share_bytes_per_second", "gauge", "Sum of the shares that the budget gave its senders; never above its rate.",
 		func(budget budgetMetrics) uint64 { return budget.Share })
