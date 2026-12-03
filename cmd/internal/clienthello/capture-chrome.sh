@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Capture the ClientHellos of the current stable Google Chrome.
+#
+#   cmd/internal/clienthello/capture-chrome.sh <out-dir> [runs]
+#
+# It builds a throwaway Docker image with Chrome from dl.google.com, runs
+# headless Chrome <runs> times (default 6) with a new profile each time against
+# "clienthello serve" inside the same container, and removes the image. Each
+# run opens two connections. The raw hellos are <out-dir>/hellos/<n>.bin, and
+# the Chrome version is in <out-dir>/version.txt.
+set -euo pipefail
+
+out=${1:?usage: capture-chrome.sh <out-dir> [runs]}
+runs=${2:-6}
+repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+image=pasadizo-clienthello-chrome:capture
+
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+CGO_ENABLED=0 go -C "$repo" build -o "$out/clienthello" ./cmd/internal/clienthello
+
+trap 'docker image rm -f "$image" >/dev/null 2>&1 || true' EXIT
+docker build -q -t "$image" - >/dev/null <<'EOF'
+FROM debian:sid
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends ca-certificates curl \
+ && curl -sSfo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+ && apt-get install -y -qq /tmp/chrome.deb \
+ && rm -rf /tmp/chrome.deb /var/lib/apt/lists/*
+EOF
+
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e RUNS="$runs" -v "$out:/w" "$image" sh -c '
+/w/clienthello serve -listen 127.0.0.1:8443 -out /w/hellos >/w/serve.log 2>&1 &
+sleep 1
+google-chrome --version >/w/version.txt
+i=0
+while [ "$i" -lt "$RUNS" ]; do
+  i=$((i + 1))
+  timeout 30 google-chrome --headless=new --no-sandbox --disable-gpu --ignore-certificate-errors \
+    --host-resolver-rules="MAP clienthello.test 127.0.0.1" --user-data-dir=/tmp/profile-$i \
+    --dump-dom https://clienthello.test:8443/ >/dev/null 2>&1 || true
+done
+'
+rm -f "$out/clienthello"
+cat "$out/version.txt"
+ls "$out"/hellos/*.bin | wc -l
