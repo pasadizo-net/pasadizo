@@ -269,6 +269,8 @@ With [brutal_policing_aware](#brutal_policing_aware) the sender asks for the rat
 
 Senders that name one budget with different `mbps` get the highest of those that are connected, and a warning in the log. Set `brutal_debug` to see the share of each sender every two seconds.
 
+The [metrics](../experimental/metrics.md#metrics) show each budget: its rate, its senders, their demand and shares, and the bytes they sent (`sing_box_brutal_budget_*`).
+
 It applies to the data this outbound sends to the server (uploads) over Brutal, that is when `up_mbps` is set, and to the Brutal paths of `multipath`. With `connections`, `up_mbps` is divided between the connections as before, and each connection is a sender in the budget. Downloads are sent by the server: set it on the Pasadizo Hysteria2 inbound there.
 
 #### brutal_debug

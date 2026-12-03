@@ -64,7 +64,7 @@ func TestInboundTransportMetrics(t *testing.T) {
 		},
 	})
 	scrape := func() map[string]float64 {
-		return scrapeInbound(t, "http://"+metricsAddress+"/metrics", "hy2-in")
+		return scrapeLabel(t, "http://"+metricsAddress+"/metrics", "inbound", "hy2-in")
 	}
 	before := scrape()
 	require.Equal(t, 0.0, before["sing_box_inbound_transport_connections"])
@@ -109,23 +109,23 @@ func TestInboundTransportMetrics(t *testing.T) {
 	}, 10*time.Second, 50*time.Millisecond)
 }
 
-// scrapeInbound returns the samples of the metrics endpoint that carry the
-// label inbound="tag" and no other, by metric name.
-func scrapeInbound(t *testing.T, url string, tag string) map[string]float64 {
+// scrapeLabel returns the samples of the metrics endpoint that carry the label
+// with the value and no other, by metric name.
+func scrapeLabel(t *testing.T, url string, label string, value string) map[string]float64 {
 	t.Helper()
 	response, err := http.Get(url)
 	require.NoError(t, err)
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
-	suffix := `{inbound="` + tag + `"} `
+	suffix := "{" + label + `="` + value + `"} `
 	samples := make(map[string]float64)
 	for _, line := range strings.Split(string(body), "\n") {
-		name, value, found := strings.Cut(line, suffix)
+		name, sample, found := strings.Cut(line, suffix)
 		if !found || strings.HasPrefix(line, "#") {
 			continue
 		}
-		samples[name], err = strconv.ParseFloat(value, 64)
+		samples[name], err = strconv.ParseFloat(sample, 64)
 		require.NoError(t, err, line)
 	}
 	return samples
