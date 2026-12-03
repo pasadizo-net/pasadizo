@@ -287,6 +287,8 @@ In this mode the sender never sends above the configured rate, and does not send
 
 What it cannot tell apart: random loss that stops in the same second as the test looks like a limit, and costs speed until the probes have raised the rate again; a limit within 3 % of the rate, or one that loses less than 1 %, is left alone. A policer with a large burst lets each probe through for a moment, and the sender then loses a few per cent for some seconds until the next test takes the gain back.
 
+When the application sends less than the rate, a test has stricter rules, so that bursts of traffic through an episode of loss do not take the rate down to what the application happened to send: it starts after five lossy periods in a row, it gives no verdict when the application did not send at the low rate, and the path counts as limited only if the loss comes back in one more period at the rate. A period lasts longer at a low rate (until 125 packets fit in it, up to 10 seconds), so a low rate still probes. Until release `.16` a connection with bursty traffic could lose its rate for good: one of five hours had 43 kB/s of 100 Mbit/s.
+
 Set `brutal_debug` to see each decision in the log.
 
 It applies to the data this outbound sends to the server (uploads) over Brutal, that is when `up_mbps` is set, and to the Brutal paths of `multipath`. Downloads are sent by the server: set it on the Pasadizo Hysteria2 inbound there.
