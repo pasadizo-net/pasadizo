@@ -226,4 +226,4 @@ require (
 
 replace github.com/sagernet/quic-go => github.com/pasadizo-net/quic-go v0.0.0-20261203012519-62ff5e2e1b18
 
-replace github.com/sagernet/sing-quic => github.com/pasadizo-net/sing-quic v0.0.0-20261203142602-fd986ad32073
+replace github.com/sagernet/sing-quic => github.com/pasadizo-net/sing-quic v0.0.0-20261203160417-b5c1a80d5b11
