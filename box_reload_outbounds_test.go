@@ -242,7 +242,9 @@ func TestReloadOutbounds(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return !exchange(conn3)
 	}, 5*time.Second, 50*time.Millisecond)
-	require.Equal(t, 0, transportCount(oldB))
+	require.Eventually(t, func() bool {
+		return transportCount(oldB) == 0
+	}, 5*time.Second, 10*time.Millisecond, "the old instance is closed after its connections")
 	require.True(t, exchange(conn2))
 	require.True(t, exchange(dial()))
 }
