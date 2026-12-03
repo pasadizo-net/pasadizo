@@ -50,6 +50,23 @@ type OutboundManager interface {
 	Create(ctx context.Context, router Router, logger log.ContextLogger, tag string, outboundType string, options any) error
 }
 
+// OutboundConnectionTracker counts the routed connections that each outbound
+// instance carries, so that an instance a reload replaced is closed when the
+// last of them has ended. TrackConnection counts one connection on every
+// outbound of its chain; release ends the count and may be called more than
+// once. It returns nil when it counted nothing.
+type OutboundConnectionTracker interface {
+	TrackConnection(chain ...Outbound) (release func())
+}
+
+// OutboundStateInheritor is an outbound that takes over the state of the
+// instance of the same tag that a reload replaced, such as the member a group
+// selected. InheritState is called after the start stage, before the new
+// instance is used.
+type OutboundStateInheritor interface {
+	InheritState(previous Outbound)
+}
+
 type IdleConnectionKeeper interface {
 	SetKeepIdleConnections(keep bool)
 	CloseIdleConnections()

@@ -206,3 +206,17 @@ func (m *ReferenceManager) UpdateRules(rules []option.Rule, dnsRules []option.DN
 		m.subscriber.Emit(struct{}{})
 	}
 }
+
+// UpdateOutbounds gives the reference manager the outbounds of a reload, so
+// that the DNS servers they resolve their server names with count as
+// referenced, and the new outbound instances are told whether to keep their
+// idle connections.
+func (m *ReferenceManager) UpdateOutbounds(options option.Options) {
+	resolvers := domainResolvers(options)
+	m.rulesAccess.Lock()
+	m.domainResolvers = resolvers
+	m.rulesAccess.Unlock()
+	if m.subscriber != nil {
+		m.subscriber.Emit(struct{}{})
+	}
+}

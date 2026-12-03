@@ -64,8 +64,15 @@ type Scope struct {
 	cancel   context.CancelFunc
 	logger   log.ContextLogger
 	access   sync.Mutex
-	cleanups []func() error
+	cleanups []scopeCleanup
 	children map[Lifecycle]*Scope
+}
+
+// scopeCleanup is a function a scope runs when it closes, and the child scope
+// it closes, if it closes one.
+type scopeCleanup struct {
+	child   *Scope
+	cleanup func() error
 }
 
 func NewScope(ctx context.Context, logger log.ContextLogger) *Scope {
@@ -84,7 +91,7 @@ func (s *Scope) Context() context.Context {
 
 func (s *Scope) Add(cleanup func() error) {
 	s.access.Lock()
-	s.cleanups = append(s.cleanups, cleanup)
+	s.cleanups = append(s.cleanups, scopeCleanup{cleanup: cleanup})
 	s.access.Unlock()
 }
 
@@ -99,7 +106,7 @@ func (s *Scope) Start(name string, component Lifecycle, stage StartStage) error 
 	if !loaded {
 		child = NewScope(s.ctx, s.logger)
 		s.children[component] = child
-		s.cleanups = append(s.cleanups, func() error {
+		s.cleanups = append(s.cleanups, scopeCleanup{child: child, cleanup: func() error {
 			done := LogElapsed(s.logger, "close ", name)
 			monitor := taskmonitor.New(s.logger, C.StopTimeout)
 			monitor.Start("close ", name)
@@ -110,7 +117,7 @@ func (s *Scope) Start(name string, component Lifecycle, stage StartStage) error 
 				return E.Cause(closeErr, "close ", name)
 			}
 			return nil
-		})
+		}})
 	}
 	s.access.Unlock()
 	done := LogElapsed(s.logger, stage, " ", name)
@@ -134,11 +141,34 @@ func (s *Scope) Close() error {
 	s.access.Unlock()
 	var cleanupErrors []error
 	for _, cleanup := range slices.Backward(cleanups) {
-		cleanupErrors = append(cleanupErrors, E.Expand(cleanup())...)
+		cleanupErrors = append(cleanupErrors, E.Expand(cleanup.cleanup())...)
 	}
 	return E.Errors(common.Filter(cleanupErrors, func(it error) bool {
 		return !E.IsClosed(it) && !E.IsCanceled(it)
 	})...)
+}
+
+// CloseChild closes the scope of a component that was started in this scope,
+// before the scope itself closes, and forgets it. It does nothing for a
+// component that was not started here or is closed already.
+func (s *Scope) CloseChild(component Lifecycle) error {
+	s.access.Lock()
+	child, loaded := s.children[component]
+	if !loaded {
+		s.access.Unlock()
+		return nil
+	}
+	delete(s.children, component)
+	var cleanup func() error
+	s.cleanups = slices.DeleteFunc(s.cleanups, func(it scopeCleanup) bool {
+		if it.child != child {
+			return false
+		}
+		cleanup = it.cleanup
+		return true
+	})
+	s.access.Unlock()
+	return cleanup()
 }
 
 func LogElapsed(logger log.ContextLogger, description ...any) func() {

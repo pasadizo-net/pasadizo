@@ -24,6 +24,8 @@ type Manager struct {
 	outboundByTag   map[string]adapter.Outbound
 	defaultOutbound adapter.Outbound
 	sortedOutbounds []adapter.Outbound
+	scope           *adapter.Scope
+	uses            map[adapter.Outbound]*outboundUse
 }
 
 func NewManager(registry adapter.OutboundRegistry, endpoint adapter.EndpointManager, defaultTag string) *Manager {
@@ -32,6 +34,7 @@ func NewManager(registry adapter.OutboundRegistry, endpoint adapter.EndpointMana
 		endpoint:      endpoint,
 		defaultTag:    defaultTag,
 		outboundByTag: make(map[string]adapter.Outbound),
+		uses:          make(map[adapter.Outbound]*outboundUse),
 	}
 }
 
@@ -52,6 +55,7 @@ func (m *Manager) Initialize(defaultOutboundFallback func() (adapter.Outbound, e
 		}
 		m.outbounds = append(m.outbounds, directOutbound)
 		m.outboundByTag[directOutbound.Tag()] = directOutbound
+		m.uses[directOutbound] = new(outboundUse)
 		m.defaultOutbound = directOutbound
 	}
 	sortedOutbounds, err := sortOutbounds(slices.Concat(m.outbounds, common.Map(m.endpoint.Endpoints(), func(it adapter.Endpoint) adapter.Outbound { return it })))
@@ -63,9 +67,10 @@ func (m *Manager) Initialize(defaultOutboundFallback func() (adapter.Outbound, e
 }
 
 func (m *Manager) Start(stage adapter.StartStage, scope *adapter.Scope) error {
-	m.access.RLock()
+	m.access.Lock()
+	m.scope = scope
 	sortedOutbounds := m.sortedOutbounds
-	m.access.RUnlock()
+	m.access.Unlock()
 	for _, outbound := range sortedOutbounds {
 		if endpoint, isEndpoint := outbound.(adapter.Endpoint); isEndpoint {
 			if stage == adapter.StartStateStart {
@@ -178,6 +183,7 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 	}
 	m.outbounds = append(m.outbounds, outbound)
 	m.outboundByTag[tag] = outbound
+	m.uses[outbound] = new(outboundUse)
 	if tag == m.defaultTag || (m.defaultTag == "" && m.defaultOutbound == nil) {
 		m.defaultOutbound = outbound
 	}

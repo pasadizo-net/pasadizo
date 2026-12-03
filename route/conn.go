@@ -39,6 +39,7 @@ var _ adapter.ConnectionManager = (*ConnectionManager)(nil)
 
 type ConnectionManager struct {
 	logger         logger.ContextLogger
+	outbound       adapter.OutboundManager
 	urlTestHistory *urltest.HistoryStorage
 	metrics        *metrics.Registry
 	access         sync.Mutex
@@ -48,6 +49,7 @@ type ConnectionManager struct {
 func NewConnectionManager(ctx context.Context, logger logger.ContextLogger) *ConnectionManager {
 	return &ConnectionManager{
 		logger:         logger,
+		outbound:       service.FromContext[adapter.OutboundManager](ctx),
 		urlTestHistory: service.PtrFromContext[urltest.HistoryStorage](ctx),
 		metrics:        metrics.FromContext(ctx),
 	}
@@ -131,6 +133,11 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		N.CloseOnHandshakeFailure(conn, onClose, err)
 		m.logger.ErrorContext(ctx, err)
 		return
+	}
+	if len(usedChain) > 0 && usedChain[len(usedChain)-1] != metadata.OutboundChain[len(metadata.OutboundChain)-1] {
+		// the router counted the connection on the member it was resolved
+		// with, but another member won the race and carries it
+		onClose = trackConnection(m.outbound, usedChain[len(usedChain)-1:], onClose)
 	}
 	err = N.ReportConnHandshakeSuccess(conn, remoteConn)
 	if err != nil {

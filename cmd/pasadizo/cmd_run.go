@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
 	runtimeDebug "runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -16,6 +18,7 @@ import (
 	C "github.com/pasadizo-net/pasadizo/constant"
 	"github.com/pasadizo-net/pasadizo/log"
 	"github.com/pasadizo-net/pasadizo/option"
+	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/json/badjson"
@@ -35,7 +38,10 @@ var commandRun = &cobra.Command{
 	},
 }
 
+var reloadDrainTimeout time.Duration
+
 func init() {
+	commandRun.Flags().DurationVar(&reloadDrainTimeout, "reload-drain-timeout", 5*time.Minute, "how long a reload keeps a replaced outbound open for its connections")
 	mainCommand.AddCommand(commandRun)
 }
 
@@ -132,10 +138,10 @@ func mergeOptionsList(optionsList []*OptionsEntry) (option.Options, error) {
 
 func create(options option.Options) (*box.Box, context.CancelFunc, error) {
 	if disableColor {
-		if options.Log == nil {
-			options.Log = &option.LogOptions{}
-		}
-		options.Log.DisableColor = true
+		// a copy, so that the options a reload compares with stay as read
+		logOptions := common.PtrValueOrDefault(options.Log)
+		logOptions.DisableColor = true
+		options.Log = &logOptions
 	}
 	ctx, cancel := context.WithCancel(service.ExtendContext(globalCtx))
 	instance, err := box.New(box.Options{
@@ -201,10 +207,14 @@ func run() error {
 					log.Error(E.Cause(err, "reload service"))
 					continue
 				}
-				// A change of nothing but route and DNS rules is applied to
-				// the running instance, which keeps its connections.
-				if nextOptions, reloaded := reloadRules(instance, options); reloaded {
+				// A change of nothing but outbounds, or of nothing but route
+				// and DNS rules, is applied to the running instance, which
+				// keeps its connections.
+				nextOptions, reloaded, restart := reloadInPlace(instance, options)
+				if reloaded {
 					options = nextOptions
+				}
+				if !restart {
 					continue
 				}
 			}
@@ -238,28 +248,50 @@ func closeMonitor(ctx context.Context) {
 	log.Fatal("sing-box did not close!")
 }
 
-// reloadRules applies a new configuration to the running instance when it
-// differs from the current one in route and DNS rules only. It reports false
-// when the instance has to be restarted to apply it.
-func reloadRules(instance *box.Box, current option.Options) (option.Options, bool) {
+// reloadInPlace applies a new configuration to the running instance when it
+// differs from the current one in outbounds only, or in route and DNS rules
+// only. It reports whether it applied the configuration, and whether the
+// instance has to be restarted instead.
+func reloadInPlace(instance *box.Box, current option.Options) (next option.Options, reloaded bool, restart bool) {
 	next, err := readConfigAndMerge()
 	if err != nil {
-		return current, false
+		return current, false, true
 	}
-	rulesOnly, changed, err := box.RulesOnlyChange(globalCtx, current, next)
-	if err != nil || !rulesOnly {
-		return current, false
+	changed, err := box.ChangedSections(globalCtx, current, next)
+	if err != nil {
+		return current, false, true
 	}
-	if !changed {
+	if len(changed) == 0 {
 		// Restart, as a reload always did: files that the configuration only
 		// names, such as certificates and local rule-sets, may have changed.
-		return current, false
+		return current, false, true
+	}
+	if slices.Equal(changed, []string{"outbounds"}) {
+		err = instance.ReloadOutbounds(current, next, reloadDrainTimeout)
+		if errors.Is(err, box.ErrRestartRequired) {
+			log.Info("reload: ", err)
+			return current, false, true
+		}
+		if err != nil {
+			log.Error(E.Cause(err, "reload: the running outbounds are kept"))
+			return current, false, false
+		}
+		log.Info("reload: replaced the outbounds, connections are kept")
+		return next, true, false
+	}
+	rulesOnly, _, err := box.RulesOnlyChange(globalCtx, current, next)
+	if err != nil {
+		return current, false, true
+	}
+	if !rulesOnly {
+		log.Info("reload: restart, the configuration changed in ", strings.Join(changed, ", "))
+		return current, false, true
 	}
 	err = instance.ReloadRules(current, next)
 	if err != nil {
 		log.Info(E.Cause(err, "reload: restart instead of replacing the rules"))
-		return current, false
+		return current, false, true
 	}
 	log.Info("reload: replaced the route and DNS rules, connections are kept")
-	return next, true
+	return next, true, false
 }
