@@ -302,8 +302,8 @@ github.com/opencontainers/image-spec v1.1.0 h1:8SG7/vwALn54lVB/0yZ/MMwhFrPYtpEHQ
 github.com/opencontainers/image-spec v1.1.0/go.mod h1:W4s4sFTMaBeK1BQLXbG4AdM2szdn85PY75RI83NrTrM=
 github.com/pasadizo-net/quic-go v0.0.0-20261203012519-62ff5e2e1b18 h1:U+sNgRXfazZdkKRqEB+1T8r3/uYW+fTyoD6Ig2L8qbk=
 github.com/pasadizo-net/quic-go v0.0.0-20261203012519-62ff5e2e1b18/go.mod h1:Zo98Ai4X4V5LfA+9lieDJyoYRQlhMQBvVSWQgD2uNe4=
-github.com/pasadizo-net/sing-quic v0.0.0-20261203121034-72f958545fc4 h1:hXvvkgOpc8ywGZMxtpP24wdERHZp6JfMkOT2Hxhe+yA=
-github.com/pasadizo-net/sing-quic v0.0.0-20261203121034-72f958545fc4/go.mod h1:45ZS3gzidxfWCMVF5ZEc992DtVzVpRKLQok9+01amro=
+github.com/pasadizo-net/sing-quic v0.0.0-20261203142602-fd986ad32073 h1:Zaf53T1DuRrrUs10CZXsGSBwAT4+iVf0Zo9nw+lHVxE=
+github.com/pasadizo-net/sing-quic v0.0.0-20261203142602-fd986ad32073/go.mod h1:45ZS3gzidxfWCMVF5ZEc992DtVzVpRKLQok9+01amro=
 github.com/pb33f/go-yaml v0.2.0 h1:t9fYMVk2BGlBIu6L07gryB+gOWt8rjEJO7e/jdBSqCo=
 github.com/pb33f/go-yaml v0.2.0/go.mod h1:QvWdkHP5VjFYAeHMQUkaPQqREaQnBNOXmWzAjNrnSdo=
 github.com/pb33f/ordered-map/v2 v2.3.2 h1:wDyaZ2Pv9QLh64X4utCeD5Zoi9nIv2aW3lwv172O5PQ=

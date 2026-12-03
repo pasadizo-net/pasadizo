@@ -79,6 +79,22 @@ func TestSplitBandwidth(t *testing.T) {
 	require.Equal(t, uint64(0), splitBandwidth(0, 4))
 }
 
+func TestBrutalBudgetOptions(t *testing.T) {
+	t.Parallel()
+	name, bps, err := brutalBudgetOptions(nil)
+	require.NoError(t, err)
+	require.Empty(t, name)
+	require.Zero(t, bps)
+	name, bps, err = brutalBudgetOptions(&option.Hysteria2BrutalBudget{Name: "house", Mbps: 190})
+	require.NoError(t, err)
+	require.Equal(t, "house", name)
+	require.Equal(t, uint64(190*hysteria.MbpsToBps), bps)
+	_, _, err = brutalBudgetOptions(&option.Hysteria2BrutalBudget{Mbps: 190})
+	require.Error(t, err)
+	_, _, err = brutalBudgetOptions(&option.Hysteria2BrutalBudget{Name: "house"})
+	require.Error(t, err)
+}
+
 func TestNewOutboundInvalidConnections(t *testing.T) {
 	t.Parallel()
 	_, err := NewOutbound(context.Background(), nil, log.NewNOPFactory().NewLogger("test"), "test", option.Hysteria2OutboundOptions{

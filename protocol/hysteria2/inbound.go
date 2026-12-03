@@ -187,6 +187,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if err != nil {
 		return nil, err
 	}
+	brutalBudget, brutalBudgetBPS, err := brutalBudgetOptions(options.BrutalBudget)
+	if err != nil {
+		return nil, err
+	}
 	hysteriaService, err := hysteria2.NewService[int](hysteria2.ServiceOptions{
 		Context:            ctx,
 		Logger:             logger,
@@ -217,6 +221,8 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		CarefulResume:         inbound.carefulResume,
 		BrutalPolicingAware:   options.BrutalPolicingAware,
 		BBRPolicerDetection:   options.BBRPolicerDetection,
+		BrutalBudget:          brutalBudget,
+		BrutalBudgetBPS:       brutalBudgetBPS,
 	})
 	if err != nil {
 		return nil, err

@@ -3,6 +3,7 @@
     :material-plus: [connections](#connections)  
     :material-plus: [careful_resume](#careful_resume)  
     :material-plus: [brutal_policing_aware](#brutal_policing_aware)  
+    :material-plus: [brutal_budget](#brutal_budget)  
     :material-plus: [bbr_policer_detection](#bbr_policer_detection)  
     :material-plus: [multipath](#multipath)
 
@@ -48,6 +49,10 @@
 
   "bbr_profile": "",
   "bbr_policer_detection": false,
+  "brutal_budget": {
+    "name": "",
+    "mbps": 0
+  },
   "brutal_debug": false,
   "brutal_policing_aware": false,
   "disable_chrome_parrot": false,
@@ -234,6 +239,37 @@ What it cannot tell apart: a bottleneck with a very short queue looks like a pol
 Set the log level to `debug` to see each decision: the lines start with `Policer: `, and `policed: rate ..., depth ..., random loss ..., cap ...` is a verdict.
 
 It applies to the data this outbound sends to the server (uploads) over BBR, that is when `up_mbps` is not set, and to the BBR paths of `multipath`. Downloads are sent by the server: set it on the Pasadizo Hysteria2 inbound there.
+
+#### brutal_budget
+
+!!! question "Pasadizo only"
+
+Share one send rate between the Brutal senders that name the same budget.
+
+```json
+{
+  "brutal_budget": {
+    "name": "house",
+    "mbps": 190
+  }
+}
+```
+
+Brutal is per connection: each connection sends at its `up_mbps` whatever the others do. Several outbounds over one line then send several times the line when they are busy together, and a lower `up_mbps` for each holds one upload under the line when it is alone. With a budget each outbound can have the rate of the line as its `up_mbps`.
+
+A budget is known by its name in the whole process. Every Hysteria2 inbound and outbound that names it, and every connection of each, is one sender in it. Each sender may send at its own rate, and the senders together send at most `mbps`. The split is made again every 100 milliseconds, by what each sender sent in the last one. A sender that used less than its share keeps what it used and a quarter on top. The rest goes in equal parts to the senders that used their shares. So one busy connection has almost the whole budget, N busy connections have 1/N each, and an idle connection keeps 1/400 of it. A connection that starts has its fair share after 300 to 400 milliseconds.
+
+The budget is the rate on the wire. Brutal sends more than its rate to make up for loss, and with a budget it does that inside its share: senders that the budget holds send the budget and no more. Above it there is only the burst of the pacers, 4 milliseconds of the budget once.
+
+In a simulation with a budget of 190 Mbit/s and every sender at 190: one busy connection sends 190 Mbit/s; 2, 4 and 8 busy connections send 190 together, in equal parts, where two without a budget send 380; one busy connection beside seven idle ones sends 186.
+
+On a real line of about 190 Mbit/s with a policer at 200 (2026-12-03, four outbounds to one server): four uploads at `up_mbps` 100 each and no budget sent 192 Mbit/s and lost 58 % of their packets; with a budget of 190 and `up_mbps` 190 each they sent 45 Mbit/s each and lost 0.14 %, and one upload alone sent 179 Mbit/s.
+
+With [brutal_policing_aware](#brutal_policing_aware) the sender asks for the rate of that mode, and the budget caps it. Set the budget at or under the rate of the line: a limit that all senders share and that is under the budget is not found by that mode, because the budget gives what one sender frees in a test to the others.
+
+Senders that name one budget with different `mbps` get the highest of those that are connected, and a warning in the log. Set `brutal_debug` to see the share of each sender every two seconds.
+
+It applies to the data this outbound sends to the server (uploads) over Brutal, that is when `up_mbps` is set, and to the Brutal paths of `multipath`. With `connections`, `up_mbps` is divided between the connections as before, and each connection is a sender in the budget. Downloads are sent by the server: set it on the Pasadizo Hysteria2 inbound there.
 
 #### brutal_debug
 
