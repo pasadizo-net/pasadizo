@@ -1,6 +1,7 @@
 package outbound
 
 import (
+	"io"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -15,46 +16,138 @@ import (
 // A reload replaces outbounds while the instance runs. A new instance takes
 // the tag at once, so new connections use it. The instance it replaced, and
 // an outbound the reload removed, is retired: it keeps the connections it
-// carries and is closed when they have ended, or after the drain timeout.
+// carries and is closed when they have ended, or after the drain timeout,
+// which closes the connections it still carries.
 
 var _ adapter.OutboundConnectionTracker = (*Manager)(nil)
 
-// outboundUse is the number of routed connections an outbound instance
-// carries, and the drain it is part of once a reload retired it.
+// outboundUse holds the routed connections an outbound instance carries, and
+// the drain it is part of once a reload retired it. drain is set with the
+// manager's lock held, so that TrackConnection, which reads it with the lock
+// held, never counts a connection on an instance that a drain may have closed.
 type outboundUse struct {
-	connections atomic.Int64
+	access      sync.Mutex
+	connections map[*countedConnection]struct{}
 	drain       atomic.Pointer[drain]
 }
 
-func (m *Manager) TrackConnection(chain ...adapter.Outbound) func() {
-	var uses []*outboundUse
+func newOutboundUse() *outboundUse {
+	return &outboundUse{connections: make(map[*countedConnection]struct{})}
+}
+
+func (u *outboundUse) add(connection *countedConnection) {
+	u.access.Lock()
+	u.connections[connection] = struct{}{}
+	u.access.Unlock()
+}
+
+// remove takes a connection off the instance, and lets the drain of a retired
+// instance close it when that was its last connection.
+func (u *outboundUse) remove(connection *countedConnection) {
+	u.access.Lock()
+	delete(u.connections, connection)
+	empty := len(u.connections) == 0
+	u.access.Unlock()
+	if !empty {
+		return
+	}
+	if retired := u.drain.Load(); retired != nil {
+		retired.check()
+	}
+}
+
+func (u *outboundUse) count() int {
+	u.access.Lock()
+	defer u.access.Unlock()
+	return len(u.connections)
+}
+
+func (u *outboundUse) closers() []io.Closer {
+	u.access.Lock()
+	defer u.access.Unlock()
+	closers := make([]io.Closer, 0, len(u.connections))
+	for connection := range u.connections {
+		closers = append(closers, connection.closer)
+	}
+	return closers
+}
+
+type countedOutbound struct {
+	outbound adapter.Outbound
+	use      *outboundUse
+}
+
+type countedConnection struct {
+	manager  *Manager
+	closer   io.Closer
+	access   sync.Mutex
+	counted  []countedOutbound
+	released bool
+}
+
+func (c *countedConnection) Move(from adapter.Outbound, to adapter.Outbound) {
+	c.manager.access.RLock()
+	toUse := c.manager.uses[to]
+	c.manager.access.RUnlock()
+	c.access.Lock()
+	if c.released {
+		c.access.Unlock()
+		return
+	}
+	var fromUse *outboundUse
+	c.counted = slices.DeleteFunc(c.counted, func(it countedOutbound) bool {
+		if it.outbound != from || fromUse != nil {
+			return false
+		}
+		fromUse = it.use
+		return true
+	})
+	if toUse != nil {
+		toUse.add(c)
+		c.counted = append(c.counted, countedOutbound{to, toUse})
+	}
+	c.access.Unlock()
+	if fromUse != nil {
+		fromUse.remove(c)
+	}
+}
+
+func (c *countedConnection) Release() {
+	c.access.Lock()
+	if c.released {
+		c.access.Unlock()
+		return
+	}
+	c.released = true
+	counted := c.counted
+	c.counted = nil
+	c.access.Unlock()
+	for _, it := range counted {
+		it.use.remove(c)
+	}
+}
+
+func (m *Manager) TrackConnection(closer io.Closer, chain ...adapter.Outbound) (adapter.CountedConnection, bool) {
+	connection := &countedConnection{manager: m, closer: closer}
 	m.access.RLock()
+	defer m.access.RUnlock()
 	for _, outbound := range chain {
-		use := m.uses[outbound]
-		if use == nil {
+		if _, isEndpoint := outbound.(adapter.Endpoint); isEndpoint {
 			continue
 		}
-		use.connections.Add(1)
-		uses = append(uses, use)
-	}
-	m.access.RUnlock()
-	if len(uses) == 0 {
-		return nil
-	}
-	var released atomic.Bool
-	return func() {
-		if released.Swap(true) {
-			return
+		use := m.uses[outbound]
+		if use == nil || use.drain.Load() != nil {
+			return nil, false
 		}
-		for _, use := range uses {
-			if use.connections.Add(-1) > 0 {
-				continue
-			}
-			if retired := use.drain.Load(); retired != nil {
-				retired.check()
-			}
-		}
+		connection.counted = append(connection.counted, countedOutbound{outbound, use})
 	}
+	if len(connection.counted) == 0 {
+		return nil, true
+	}
+	for _, it := range connection.counted {
+		it.use.add(connection)
+	}
+	return connection, true
 }
 
 // Replace changes the outbounds of a running instance for a reload. tags are
@@ -64,9 +157,10 @@ func (m *Manager) TrackConnection(chain ...adapter.Outbound) func() {
 //
 // The new instances are started in the order of their dependencies, and each
 // takes its tag as soon as it has started, after it inherited the state of
-// the instance it replaces. When one fails to start, every change is undone
-// and the error is returned. The replaced and the removed instances are then
-// drained.
+// the instance it replaces. When one fails to start, the tags go back to the
+// instances they had, the new instances that started are drained like old
+// ones, and the error is returned. Otherwise the replaced and the removed
+// instances are drained.
 func (m *Manager) Replace(logger log.ContextLogger, tags []string, created []adapter.Outbound, drainTimeout time.Duration) error {
 	createdByTag := make(map[string]adapter.Outbound, len(created))
 	for _, outbound := range created {
@@ -103,17 +197,21 @@ func (m *Manager) Replace(logger log.ContextLogger, tags []string, created []ada
 	}
 	defaultOutbound := m.defaultOutbound
 	m.access.RUnlock()
+	var err error
 	if scope == nil {
-		return E.New("outbound manager is not started")
+		err = E.New("outbound manager is not started")
+	} else if missing != "" {
+		err = E.New("outbound not found: ", missing)
+	} else if len(next) == 0 {
+		err = E.New("no outbound left")
 	}
-	if missing != "" {
-		return E.New("outbound not found: ", missing)
-	}
-	if len(next) == 0 {
-		return E.New("no outbound left")
+	if err != nil {
+		CloseUnstarted(created)
+		return err
 	}
 	sortedOutbounds, err := sortOutbounds(slices.Concat(next, common.Map(m.endpoint.Endpoints(), func(it adapter.Endpoint) adapter.Outbound { return it })))
 	if err != nil {
+		CloseUnstarted(created)
 		return err
 	}
 	if m.defaultTag == "" {
@@ -128,13 +226,19 @@ func (m *Manager) Replace(logger log.ContextLogger, tags []string, created []ada
 		}
 		err = startReplacement(scope, outbound, previous[outbound.Tag()])
 		if err != nil {
-			m.undoReplace(scope, append(started, outbound), previous)
+			if lifecycle, isLifecycle := outbound.(adapter.Lifecycle); isLifecycle {
+				_ = scope.CloseChild(lifecycle)
+			}
+			m.undoReplace(logger, scope, started, previous, drainTimeout)
+			CloseUnstarted(common.Filter(created, func(it adapter.Outbound) bool {
+				return it != outbound && !slices.Contains(started, it)
+			}))
 			return err
 		}
 		started = append(started, outbound)
 		m.access.Lock()
 		m.outboundByTag[outbound.Tag()] = outbound
-		m.uses[outbound] = new(outboundUse)
+		m.uses[outbound] = newOutboundUse()
 		m.access.Unlock()
 	}
 	m.access.Lock()
@@ -149,6 +253,15 @@ func (m *Manager) Replace(logger log.ContextLogger, tags []string, created []ada
 	m.access.Unlock()
 	m.retire(logger, scope, retired, drainTimeout)
 	return nil
+}
+
+// CloseUnstarted closes outbounds that were created and not started. Most
+// open nothing before they start, and their Lifecycle cleanups are added only
+// when they start, so only an outbound that is an io.Closer is closed.
+func CloseUnstarted(outbounds []adapter.Outbound) {
+	for _, outbound := range outbounds {
+		_ = common.Close(outbound)
+	}
 }
 
 func outboundName(outbound adapter.Outbound) string {
@@ -177,26 +290,19 @@ func startReplacement(scope *adapter.Scope, outbound adapter.Outbound, previous 
 }
 
 // undoReplace gives back their tags to the instances that new ones replaced,
-// and closes the new ones.
-func (m *Manager) undoReplace(scope *adapter.Scope, started []adapter.Outbound, previous map[string]adapter.Outbound) {
+// and drains the new ones that started: connections may have been routed to
+// them since they took their tags.
+func (m *Manager) undoReplace(logger log.ContextLogger, scope *adapter.Scope, started []adapter.Outbound, previous map[string]adapter.Outbound, drainTimeout time.Duration) {
 	m.access.Lock()
 	for _, outbound := range started {
-		if m.outboundByTag[outbound.Tag()] != outbound {
-			continue
-		}
 		if current, replaced := previous[outbound.Tag()]; replaced {
 			m.outboundByTag[outbound.Tag()] = current
 		} else {
 			delete(m.outboundByTag, outbound.Tag())
 		}
-		delete(m.uses, outbound)
 	}
 	m.access.Unlock()
-	for _, outbound := range slices.Backward(started) {
-		if lifecycle, isLifecycle := outbound.(adapter.Lifecycle); isLifecycle {
-			_ = scope.CloseChild(lifecycle)
-		}
-	}
+	m.retire(logger, scope, started, drainTimeout)
 }
 
 // drain holds the instances one reload retired until they can be closed.
@@ -207,16 +313,21 @@ func (m *Manager) undoReplace(scope *adapter.Scope, started []adapter.Outbound, 
 // that depends on a replaced one. A group carries nothing of its own once its
 // connections were dialed, since they are counted on its members too, so a
 // group waits only for the retired outbounds that dial through it.
+//
+// The instances are chosen and closed with closeAccess held, so that an
+// instance is closed only after the retired outbounds that dial through it
+// have finished closing.
 type drain struct {
-	manager    *Manager
-	logger     log.ContextLogger
-	scope      *adapter.Scope
-	access     sync.Mutex
-	outbounds  []adapter.Outbound
-	uses       map[adapter.Outbound]*outboundUse
-	dependents map[adapter.Outbound][]adapter.Outbound
-	pending    map[adapter.Outbound]bool
-	timer      *time.Timer
+	manager     *Manager
+	logger      log.ContextLogger
+	scope       *adapter.Scope
+	closeAccess sync.Mutex
+	access      sync.Mutex
+	outbounds   []adapter.Outbound
+	uses        map[adapter.Outbound]*outboundUse
+	dependents  map[adapter.Outbound][]adapter.Outbound
+	pending     map[adapter.Outbound]bool
+	timer       *time.Timer
 }
 
 // retire drains the instances a reload replaced or removed. retired is in the
@@ -246,32 +357,33 @@ func (m *Manager) retire(logger log.ContextLogger, scope *adapter.Scope, retired
 			}
 		}
 	}
-	m.access.RLock()
+	retiredDrain.timer = time.AfterFunc(timeout, retiredDrain.expire)
+	m.access.Lock()
 	for _, outbound := range retired {
 		if use := m.uses[outbound]; use != nil {
 			retiredDrain.uses[outbound] = use
+			use.drain.Store(retiredDrain)
 		}
 	}
-	m.access.RUnlock()
-	retiredDrain.access.Lock()
-	retiredDrain.timer = time.AfterFunc(timeout, retiredDrain.expire)
-	retiredDrain.access.Unlock()
-	for _, use := range retiredDrain.uses {
-		use.drain.Store(retiredDrain)
-	}
+	m.access.Unlock()
 	retiredDrain.check()
 }
 
-func (d *drain) connections(outbound adapter.Outbound) int64 {
+func (d *drain) connections(outbound adapter.Outbound) int {
 	if use := d.uses[outbound]; use != nil {
-		return use.connections.Load()
+		return use.count()
 	}
 	return 0
 }
 
-// check closes the instances that can be closed now, the outbounds that dial
-// through another one first.
+// check closes the instances that can be closed now.
 func (d *drain) check() {
+	go d.closeIdle()
+}
+
+func (d *drain) closeIdle() {
+	d.closeAccess.Lock()
+	defer d.closeAccess.Unlock()
 	d.access.Lock()
 	var closing []adapter.Outbound
 	for _, outbound := range slices.Backward(d.outbounds) {
@@ -291,14 +403,14 @@ func (d *drain) check() {
 		d.timer.Stop()
 	}
 	d.access.Unlock()
-	if len(closing) > 0 {
-		go d.close(closing, false)
-	}
+	d.close(closing, false)
 }
 
-// expire closes the instances left when the drain timeout is over, with the
+// expire closes the instances left when the drain timeout is over, and the
 // connections they still carry.
 func (d *drain) expire() {
+	d.closeAccess.Lock()
+	defer d.closeAccess.Unlock()
 	d.access.Lock()
 	var closing []adapter.Outbound
 	for _, outbound := range slices.Backward(d.outbounds) {
@@ -311,16 +423,22 @@ func (d *drain) expire() {
 	d.close(closing, true)
 }
 
-// close closes old instances, unless the instance closed them already as it
-// closed itself.
+// close closes old instances, the outbounds that dial through another one
+// first, unless the instance closed them already as it closed itself.
 func (d *drain) close(outbounds []adapter.Outbound, expired bool) {
 	if d.scope.Context().Err() != nil {
 		return
 	}
 	for _, outbound := range outbounds {
 		if expired {
-			if connections := d.connections(outbound); connections > 0 {
-				d.logger.Info("reload: drain timeout, closing ", outboundName(outbound), " with ", connections, " connections")
+			if use := d.uses[outbound]; use != nil {
+				closers := use.closers()
+				if len(closers) > 0 {
+					d.logger.Info("reload: drain timeout, closing ", outboundName(outbound), " and its ", len(closers), " connections")
+				}
+				for _, closer := range closers {
+					_ = closer.Close()
+				}
 			}
 		}
 		if lifecycle, isLifecycle := outbound.(adapter.Lifecycle); isLifecycle {

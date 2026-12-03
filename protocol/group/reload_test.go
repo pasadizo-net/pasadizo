@@ -6,8 +6,11 @@ import (
 
 	"github.com/pasadizo-net/pasadizo/adapter"
 	"github.com/pasadizo-net/pasadizo/adapter/outbound"
+	"github.com/pasadizo-net/pasadizo/common/urltest"
 	C "github.com/pasadizo-net/pasadizo/constant"
+	"github.com/sagernet/sing/common/logger"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
 )
@@ -80,4 +83,40 @@ func tags(outbounds []adapter.Outbound) []string {
 		result = append(result, detour.Tag())
 	}
 	return result
+}
+
+type memberTestManager struct {
+	adapter.OutboundManager
+	outbounds map[string]adapter.Outbound
+}
+
+func (m memberTestManager) Outbound(tag string) (adapter.Outbound, bool) {
+	outbound, loaded := m.outbounds[tag]
+	return outbound, loaded
+}
+
+// A fallback group stops following the health of a member group when it
+// closes, so that the member group a reload kept does not notify every old
+// instance of the fallback group that held it.
+func TestFallbackRemovesHealthListenerOnClose(t *testing.T) {
+	t.Parallel()
+	_, balance, backup := newTestFallbackOverLoadBalance(t)
+	balance.listeners.listeners = nil
+	ctx := service.ContextWithPtr(context.Background(), urltest.NewHistoryStorage())
+	manager := memberTestManager{outbounds: map[string]adapter.Outbound{"balance": balance, "backup": backup}}
+	for range 2 {
+		fallback := &URLTest{
+			Adapter:  outbound.NewAdapter(C.TypeFallback, "f", nil, nil),
+			ctx:      ctx,
+			outbound: manager,
+			logger:   logger.NOP(),
+			tags:     []string{"balance", "backup"},
+			fallback: newFallbackStrategy(3),
+		}
+		scope := adapter.NewScope(ctx, logger.NOP())
+		require.NoError(t, fallback.Start(adapter.StartStateStart, scope))
+		require.Len(t, balance.listeners.listeners, 1)
+		scope.Close()
+		require.Empty(t, balance.listeners.listeners)
+	}
 }

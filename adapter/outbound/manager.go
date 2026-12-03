@@ -55,7 +55,7 @@ func (m *Manager) Initialize(defaultOutboundFallback func() (adapter.Outbound, e
 		}
 		m.outbounds = append(m.outbounds, directOutbound)
 		m.outboundByTag[directOutbound.Tag()] = directOutbound
-		m.uses[directOutbound] = new(outboundUse)
+		m.uses[directOutbound] = newOutboundUse()
 		m.defaultOutbound = directOutbound
 	}
 	sortedOutbounds, err := sortOutbounds(slices.Concat(m.outbounds, common.Map(m.endpoint.Endpoints(), func(it adapter.Endpoint) adapter.Outbound { return it })))
@@ -183,7 +183,7 @@ func (m *Manager) Create(ctx context.Context, router adapter.Router, logger log.
 	}
 	m.outbounds = append(m.outbounds, outbound)
 	m.outboundByTag[tag] = outbound
-	m.uses[outbound] = new(outboundUse)
+	m.uses[outbound] = newOutboundUse()
 	if tag == m.defaultTag || (m.defaultTag == "" && m.defaultOutbound == nil) {
 		m.defaultOutbound = outbound
 	}

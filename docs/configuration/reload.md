@@ -2,9 +2,11 @@
 icon: material/new-box
 ---
 
+# Reload
+
 !!! question "Pasadizo only"
 
-# Reload
+    Upstream sing-box restarts on every reload. Pasadizo replaces outbounds and rules in place when nothing else changed.
 
 `pasadizo run` reads its configuration again when it gets `SIGHUP` (`systemctl reload`, when the unit has `ExecReload=/bin/kill -HUP $MAINPID`). It reads and merges every `-c` file and `-C` directory again, as at the start. The new configuration is checked first; when it is not valid, the running instance is left alone and the log names the error. A configuration that did not change restarts the instance, as it always did: files it only names, such as certificates and local rule-sets, may have changed.
 
@@ -14,7 +16,7 @@ When the new configuration differs from the running one **only in `outbounds`**,
 
 * an outbound whose options did not change is kept, with its connections to its server, such as the QUIC connections of Hysteria2, and the connections that go through it;
 * an outbound whose options changed gets a new instance under the same tag. New connections use the new instance at once, and so do route rules, DNS servers and anything else that names the outbound by its tag;
-* the old instance keeps the connections it carries. It is closed when the last of them has ended, or when the drain timeout is over, whichever comes first;
+* the old instance keeps the connections it carries. It is closed when the last of them has ended, or when the drain timeout is over, whichever comes first. At the drain timeout, the connections it still carries are closed too, for every type of outbound;
 * an added outbound is created. A removed outbound is closed in the same way as an old instance;
 * an outbound that depends on a changed one is replaced too, because it holds that instance: a group with a changed member, and an outbound with a changed `detour`. The old instance of a detour stays open while an old outbound that dials through it is open.
 

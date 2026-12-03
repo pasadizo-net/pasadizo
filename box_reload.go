@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pasadizo-net/pasadizo/adapter"
+	"github.com/pasadizo-net/pasadizo/adapter/outbound"
 	C "github.com/pasadizo-net/pasadizo/constant"
 	"github.com/pasadizo-net/pasadizo/option"
 	"github.com/pasadizo-net/pasadizo/route"
@@ -249,7 +250,7 @@ func (s *Box) ReloadOutbounds(current option.Options, next option.Options, drain
 		if !slices.Contains(changes.Added, tag) && !slices.Contains(changes.Replaced, tag) {
 			continue
 		}
-		outbound, err := registry.CreateOutbound(
+		newOutbound, err := registry.CreateOutbound(
 			adapter.WithContext(s.ctx, &adapter.InboundContext{Outbound: tag}),
 			s.router,
 			s.logFactory.NewLogger(F.ToString("outbound/", outboundOptions.Type, "[", tag, "]")),
@@ -258,9 +259,10 @@ func (s *Box) ReloadOutbounds(current option.Options, next option.Options, drain
 			outboundOptions.Options,
 		)
 		if err != nil {
+			outbound.CloseUnstarted(created)
 			return E.Cause(err, "initialize outbound[", i, "]")
 		}
-		created = append(created, outbound)
+		created = append(created, newOutbound)
 	}
 	err = s.outbound.Replace(s.logger, nextTags, created, drainTimeout)
 	if err != nil {
