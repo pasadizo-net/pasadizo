@@ -67,3 +67,63 @@ func TestParseTruncated(t *testing.T) {
 	_, err := Parse(message[:len(message)-10])
 	require.Error(t, err)
 }
+
+// buildHello builds a minimal ClientHello with the given extensions, each a
+// type and a body.
+func buildHello(extensions ...[]byte) []byte {
+	var exts []byte
+	for i := 0; i < len(extensions); i += 2 {
+		exts = append(exts, extensions[i]...)
+		exts = append(exts, byte(len(extensions[i+1])>>8), byte(len(extensions[i+1])))
+		exts = append(exts, extensions[i+1]...)
+	}
+	body := []byte{3, 3}
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0)                // session_id
+	body = append(body, 0, 2, 0x13, 0x01) // cipher_suites
+	body = append(body, 1, 0)             // compression_methods
+	body = append(body, byte(len(exts)>>8), byte(len(exts)))
+	body = append(body, exts...)
+	return append([]byte{1, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
+}
+
+func TestParseKeyShare(t *testing.T) {
+	t.Parallel()
+	keyShare := []byte{0x00, 0x33}
+	cases := []struct {
+		name  string
+		body  []byte
+		value string
+	}{
+		{"valid", []byte{0, 6, 0x00, 0x1d, 0, 2, 0xaa, 0xbb}, "X25519:2"},
+		{"key longer than the list", []byte{0, 6, 0x00, 0x1d, 0, 9, 0xaa, 0xbb}, ""},
+		{"list longer than the extension", []byte{0, 9, 0x00, 0x1d, 0, 2, 0xaa, 0xbb}, ""},
+		{"trailing byte in the list", []byte{0, 7, 0x00, 0x1d, 0, 2, 0xaa, 0xbb, 0xcc}, ""},
+		{"trailing byte after the list", []byte{0, 6, 0x00, 0x1d, 0, 2, 0xaa, 0xbb, 0xcc}, ""},
+	}
+	for _, c := range cases {
+		hello, err := Parse(buildHello(keyShare, c.body))
+		if c.value == "" {
+			require.Error(t, err, c.name)
+			continue
+		}
+		require.NoError(t, err, c.name)
+		require.Equal(t, c.value, hello.Extensions[0].Value, c.name)
+	}
+}
+
+func TestParseTrailingBytes(t *testing.T) {
+	t.Parallel()
+	// supported_versions with one byte too many in its body.
+	_, err := Parse(buildHello([]byte{0x00, 0x2b}, []byte{2, 0x03, 0x04, 0x00}))
+	require.Error(t, err)
+	// An odd byte in a list of 16-bit values.
+	_, err = Parse(buildHello([]byte{0x00, 0x0a}, []byte{0, 3, 0x00, 0x1d, 0x00}))
+	require.Error(t, err)
+	// Bytes after the extensions.
+	message := buildHello([]byte{0x00, 0x17}, nil)
+	message = append(message, 0)
+	message[3]++
+	_, err = Parse(message)
+	require.Error(t, err)
+}

@@ -94,6 +94,24 @@ func ReadRecords(r io.Reader) (records []byte, message []byte, err error) {
 type reader struct {
 	b   []byte
 	err error
+	// parent is the reader this one is a vector of. An error in a vector is
+	// an error of every reader it is nested in.
+	parent *reader
+}
+
+func (r *reader) fail(err error) {
+	for ; r != nil; r = r.parent {
+		if r.err == nil {
+			r.err = err
+		}
+	}
+}
+
+// end fails the reader when bytes are left in it.
+func (r *reader) end() {
+	if r.err == nil && len(r.b) > 0 {
+		r.fail(E.New(len(r.b), " trailing byte(s)"))
+	}
 }
 
 func (r *reader) n(n int) []byte {
@@ -101,7 +119,7 @@ func (r *reader) n(n int) []byte {
 		return nil
 	}
 	if len(r.b) < n {
-		r.err = io.ErrUnexpectedEOF
+		r.fail(io.ErrUnexpectedEOF)
 		return nil
 	}
 	v := r.b[:n]
@@ -133,14 +151,16 @@ func (r *reader) u24() int {
 	return int(v[0])<<16 | int(v[1])<<8 | int(v[2])
 }
 
-func (r *reader) vec8() *reader  { return &reader{b: r.n(r.u8()), err: r.err} }
-func (r *reader) vec16() *reader { return &reader{b: r.n(r.u16()), err: r.err} }
+func (r *reader) vec8() *reader  { return &reader{b: r.n(r.u8()), err: r.err, parent: r} }
+func (r *reader) vec16() *reader { return &reader{b: r.n(r.u16()), err: r.err, parent: r} }
 
+// u16s reads the rest of the reader as a list of 16-bit values.
 func (r *reader) u16s() []uint16 {
 	var out []uint16
-	for len(r.b) >= 2 {
+	for len(r.b) >= 2 && r.err == nil {
 		out = append(out, uint16(r.u16()))
 	}
+	r.end()
 	return out
 }
 
@@ -172,13 +192,15 @@ func Parse(message []byte) (*Hello, error) {
 			ext.Name, ext.Code = GREASE, GREASE
 		}
 		ext.Value = h.extensionValue(typ, data)
+		data.end()
 		if data.err != nil {
 			return nil, E.Cause(data.err, "extension ", ext.Code)
 		}
 		h.Extensions = append(h.Extensions, ext)
 	}
+	body.end()
 	if body.err != nil || exts.err != nil {
-		return nil, E.New("truncated ClientHello")
+		return nil, E.New("malformed ClientHello")
 	}
 	h.JA4, h.JA4R = h.ja4()
 	return h, nil
@@ -250,6 +272,7 @@ func (h *Hello) extensionValue(typ uint16, d *reader) string {
 	case 0xfe0d:
 		outer := d.u8()
 		if outer != 0 {
+			d.n(len(d.b))
 			return fmt.Sprintf("type=%d", outer)
 		}
 		kdf, aead := d.u16(), d.u16()
@@ -258,7 +281,7 @@ func (h *Hello) extensionValue(typ uint16, d *reader) string {
 		payload := d.vec16()
 		return fmt.Sprintf("outer kdf=0x%04x aead=0x%04x enc=%d payload=%d", kdf, aead, len(enc.b), len(payload.b))
 	case 0x0015:
-		zero := !slices.ContainsFunc(d.b, func(b byte) bool { return b != 0 })
+		zero := !slices.ContainsFunc(d.n(len(d.b)), func(b byte) bool { return b != 0 })
 		return fmt.Sprintf("zeros=%t", zero)
 	case 0xff01:
 		return fmt.Sprintf("renegotiated_connection=%d", len(d.vec8().b))
@@ -270,15 +293,13 @@ func (h *Hello) extensionValue(typ uint16, d *reader) string {
 			identities.n(4)
 			count++
 		}
+		d.vec16()
 		return fmt.Sprintf("identities=%d", count)
 	}
 	if IsGREASE(typ) {
-		return fmt.Sprintf("%d byte(s)", len(d.b))
+		return fmt.Sprintf("%d byte(s)", len(d.n(len(d.b))))
 	}
-	if len(d.b) == 0 {
-		return ""
-	}
-	return hex.EncodeToString(d.b)
+	return hex.EncodeToString(d.n(len(d.b)))
 }
 
 // byteList prints a list of one-byte values, such as point formats, as
