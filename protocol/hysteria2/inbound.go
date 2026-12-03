@@ -216,6 +216,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		Multipath:             options.Multipath != nil && options.Multipath.Enabled,
 		CarefulResume:         inbound.carefulResume,
 		BrutalPolicingAware:   options.BrutalPolicingAware,
+		BBRPolicerDetection:   options.BBRPolicerDetection,
 	})
 	if err != nil {
 		return nil, err

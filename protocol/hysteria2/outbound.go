@@ -188,6 +188,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		CarefulResume:  carefulResume,
 
 		BrutalPolicingAware: options.BrutalPolicingAware,
+		BBRPolicerDetection: options.BBRPolicerDetection,
 	}
 	clients := make([]*hysteria2.Client, connections)
 	for i := range clients {

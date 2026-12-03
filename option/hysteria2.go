@@ -34,6 +34,10 @@ type Hysteria2InboundOptions struct {
 	// BrutalPolicingAware makes Brutal lower its rate when the path cannot carry
 	// it, and never send above the configured rate.
 	BrutalPolicingAware bool `json:"brutal_policing_aware,omitempty"`
+
+	// BBRPolicerDetection makes BBR look for a token-bucket policer on the path
+	// and hold its pacing rate at the rate of the policer.
+	BBRPolicerDetection bool `json:"bbr_policer_detection,omitempty"`
 }
 
 // Hysteria2CarefulResumeOptions turns on Careful Resume (RFC 9959) for the
@@ -265,6 +269,10 @@ type Hysteria2OutboundOptions struct {
 	// BrutalPolicingAware makes Brutal lower its rate when the path cannot carry
 	// it, and never send above the configured rate.
 	BrutalPolicingAware bool `json:"brutal_policing_aware,omitempty"`
+
+	// BBRPolicerDetection makes BBR look for a token-bucket policer on the path
+	// and hold its pacing rate at the rate of the policer.
+	BBRPolicerDetection bool `json:"bbr_policer_detection,omitempty"`
 }
 
 type HysteriaRealmUser struct {

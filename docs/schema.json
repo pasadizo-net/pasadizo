@@ -7327,6 +7327,9 @@
             },
             "brutal_policing_aware": {
               "type": "boolean"
+            },
+            "bbr_policer_detection": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -13029,6 +13032,9 @@
               "$ref": "#/$defs/Hysteria2CarefulResumeOptions"
             },
             "brutal_policing_aware": {
+              "type": "boolean"
+            },
+            "bbr_policer_detection": {
               "type": "boolean"
             }
           },
