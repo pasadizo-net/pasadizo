@@ -261,7 +261,9 @@ A budget is known by its name in the whole process. Every Hysteria2 inbound and 
 
 The budget is the rate on the wire. Brutal sends more than its rate to make up for loss, and with a budget it does that inside its share: senders that the budget holds send the budget and no more. Above it there is only the burst of the pacers, 4 milliseconds of the budget once.
 
-In a simulation with a budget of 190 Mbit/s and every sender at 190: one busy connection sends 190 Mbit/s; 2, 4 and 8 busy connections send 190 together, in equal parts, where two without a budget send 380; one busy connection beside seven idle ones sends 186. It was not yet measured on a real line.
+In a simulation with a budget of 190 Mbit/s and every sender at 190: one busy connection sends 190 Mbit/s; 2, 4 and 8 busy connections send 190 together, in equal parts, where two without a budget send 380; one busy connection beside seven idle ones sends 186.
+
+On a real line of about 190 Mbit/s with a policer at 200 (2026-12-03, four outbounds to one server): four uploads at `up_mbps` 100 each and no budget sent 192 Mbit/s and lost 58 % of their packets; with a budget of 190 and `up_mbps` 190 each they sent 45 Mbit/s each and lost 0.14 %, and one upload alone sent 179 Mbit/s.
 
 With [brutal_policing_aware](#brutal_policing_aware) the sender asks for the rate of that mode, and the budget caps it. Set the budget at or under the rate of the line: a limit that all senders share and that is under the budget is not found by that mode, because the budget gives what one sender frees in a test to the others.
 
