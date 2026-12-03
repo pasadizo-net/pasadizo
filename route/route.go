@@ -150,6 +150,9 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		selectedOutbound = r.outbound.Default()
 	}
 	chain, err := resolveOutbound(selectedOutbound, N.NetworkTCP, metadata.Destination)
+	if err == nil {
+		ctx, selectedOutbound, chain, onClose, err = r.countConnection(ctx, selectedOutbound, selectedRule == nil, chain, N.NetworkTCP, metadata.Destination, conn, onClose)
+	}
 	if err != nil {
 		buf.ReleaseMulti(buffers)
 		return err
@@ -197,6 +200,42 @@ func resolveOutbound(outbound adapter.Outbound, network string, destination M.So
 		return nil, E.New(strings.ToUpper(network), " is not supported by outbound: ", outbound.Tag())
 	}
 	return chain, nil
+}
+
+// countConnection counts the connection on every outbound of its chain until
+// it closes, so that a reload does not close an outbound instance while the
+// instance carries it. When a reload replaced an outbound of the chain since
+// it was resolved, the selected outbound and the chain are resolved again, so
+// that the connection does not go through an instance that may be closed.
+func (r *Router) countConnection(ctx context.Context, selected adapter.Outbound, byDefault bool, chain []adapter.Outbound, network string, destination M.Socksaddr, closer io.Closer, onClose N.CloseHandlerFunc) (context.Context, adapter.Outbound, []adapter.Outbound, N.CloseHandlerFunc, error) {
+	tracker, isTracker := r.outbound.(adapter.OutboundConnectionTracker)
+	if !isTracker {
+		return ctx, selected, chain, onClose, nil
+	}
+	for {
+		counted, current := tracker.TrackConnection(closer, chain...)
+		if current {
+			if counted != nil {
+				ctx = adapter.ContextWithCountedConnection(ctx, counted)
+				onClose = N.AppendClose(onClose, func(error) {
+					counted.Release()
+				})
+			}
+			return ctx, selected, chain, onClose, nil
+		}
+		if byDefault {
+			selected = r.outbound.Default()
+		} else if replacement, loaded := r.outbound.Outbound(selected.Tag()); loaded {
+			selected = replacement
+		} else {
+			return ctx, selected, chain, onClose, E.New("outbound not found: ", selected.Tag())
+		}
+		var err error
+		chain, err = resolveOutbound(selected, network, destination)
+		if err != nil {
+			return ctx, selected, chain, onClose, err
+		}
+	}
 }
 
 func registerInterrupt(chain []adapter.Outbound, closer io.Closer, onClose N.CloseHandlerFunc) N.CloseHandlerFunc {
@@ -315,6 +354,9 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 		selectedOutbound = r.outbound.Default()
 	}
 	chain, err := resolveOutbound(selectedOutbound, N.NetworkUDP, metadata.Destination)
+	if err == nil {
+		ctx, selectedOutbound, chain, onClose, err = r.countConnection(ctx, selectedOutbound, selectedRule == nil || selectReturn, chain, N.NetworkUDP, metadata.Destination, conn, onClose)
+	}
 	if err != nil {
 		N.ReleaseMultiPacketBuffer(packetBuffers)
 		return err

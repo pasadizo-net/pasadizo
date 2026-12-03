@@ -154,8 +154,8 @@ func (s *LoadBalance) Start(stage adapter.StartStage, scope *adapter.Scope) erro
 	return nil
 }
 
-func (s *LoadBalance) addHealthListener(listener func()) {
-	s.listeners.add(listener)
+func (s *LoadBalance) addHealthListener(listener func()) func() {
+	return s.listeners.add(listener)
 }
 
 func (s *LoadBalance) All() []string {

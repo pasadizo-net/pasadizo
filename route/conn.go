@@ -132,6 +132,14 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		m.logger.ErrorContext(ctx, err)
 		return
 	}
+	if len(usedChain) > 0 {
+		selected, winner := metadata.OutboundChain[len(metadata.OutboundChain)-1], usedChain[len(usedChain)-1]
+		if counted := adapter.CountedConnectionFromContext(ctx); counted != nil && winner != selected {
+			// the router counted the connection on the member it was resolved
+			// with, but another member won the race and carries it
+			counted.Move(selected, winner)
+		}
+	}
 	err = N.ReportConnHandshakeSuccess(conn, remoteConn)
 	if err != nil {
 		err = E.Cause(err, "report handshake success")

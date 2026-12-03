@@ -43,19 +43,6 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 		staticOutbounds = append(staticOutbounds, options.NTP.Detour)
 		staticTransports = append(staticTransports, domainResolverServer(options.NTP.DialerOptions))
 	}
-	domainResolvers := make(map[string]string)
-	for _, outboundOptions := range options.Outbounds {
-		dialerOptionsWrapper, isDialerOptionsWrapper := outboundOptions.Options.(option.DialerOptionsWrapper)
-		if isDialerOptionsWrapper {
-			domainResolvers[outboundOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
-		}
-	}
-	for _, endpointOptions := range options.Endpoints {
-		dialerOptionsWrapper, isDialerOptionsWrapper := endpointOptions.Options.(option.DialerOptionsWrapper)
-		if isDialerOptionsWrapper {
-			domainResolvers[endpointOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
-		}
-	}
 	for _, inboundOptions := range options.Inbounds {
 		hysteria2Options, isHysteria2 := inboundOptions.Options.(*option.Hysteria2InboundOptions)
 		if isHysteria2 && hysteria2Options.Realm != nil && hysteria2Options.Realm.STUNDomainResolver != nil {
@@ -79,9 +66,28 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 		dnsRules:         dnsRules,
 		staticOutbounds:  staticOutbounds,
 		staticTransports: staticTransports,
-		domainResolvers:  domainResolvers,
+		domainResolvers:  domainResolvers(options),
 		pauseManager:     service.FromContext[pause.Manager](ctx),
 	}
+}
+
+// domainResolvers returns the DNS server that each outbound and endpoint
+// resolves its server name with, by tag.
+func domainResolvers(options option.Options) map[string]string {
+	resolvers := make(map[string]string)
+	for _, outboundOptions := range options.Outbounds {
+		dialerOptionsWrapper, isDialerOptionsWrapper := outboundOptions.Options.(option.DialerOptionsWrapper)
+		if isDialerOptionsWrapper {
+			resolvers[outboundOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+		}
+	}
+	for _, endpointOptions := range options.Endpoints {
+		dialerOptionsWrapper, isDialerOptionsWrapper := endpointOptions.Options.(option.DialerOptionsWrapper)
+		if isDialerOptionsWrapper {
+			resolvers[endpointOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+		}
+	}
+	return resolvers
 }
 
 func domainResolverServer(dialerOptions option.DialerOptions) string {
@@ -164,7 +170,7 @@ func (m *ReferenceManager) update() {
 	transportQueue := slices.Clone(m.staticTransports)
 	outboundQueue := slices.Clone(m.staticOutbounds)
 	m.rulesAccess.Lock()
-	rules, dnsRules := m.rules, m.dnsRules
+	rules, dnsRules, outboundResolvers := m.rules, m.dnsRules, m.domainResolvers
 	m.rulesAccess.Unlock()
 	if !collectDNSRuleReferences(dnsRules, mode, &outboundQueue, &transportQueue) {
 		defaultTransport := transportManager.Default()
@@ -240,7 +246,7 @@ func (m *ReferenceManager) update() {
 			continue
 		}
 		referencedOutbounds[tag] = true
-		transportQueue = append(transportQueue, m.domainResolvers[tag])
+		transportQueue = append(transportQueue, outboundResolvers[tag])
 		outboundReferrer, isOutboundReferrer := outbound.(adapter.Referrer)
 		if isOutboundReferrer {
 			outbounds, dnsServers := outboundReferrer.References()

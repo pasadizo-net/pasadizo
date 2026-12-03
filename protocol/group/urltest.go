@@ -115,7 +115,11 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			// health changes, instead of at its next test round
 			for _, detour := range outbounds {
 				if source, isSource := detour.(healthSource); isSource {
-					source.addHealthListener(s.memberHealthChanged)
+					remove := source.addHealthListener(s.memberHealthChanged)
+					scope.Add(func() error {
+						remove()
+						return nil
+					})
 				}
 			}
 		}
@@ -129,8 +133,8 @@ func (s *URLTest) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
-func (s *URLTest) addHealthListener(listener func()) {
-	s.listeners.add(listener)
+func (s *URLTest) addHealthListener(listener func()) func() {
+	return s.listeners.add(listener)
 }
 
 func (s *URLTest) memberHealthChanged() {

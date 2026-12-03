@@ -1,10 +1,14 @@
 package route
 
 import (
+	"io"
 	"testing"
 
+	"github.com/pasadizo-net/pasadizo/adapter"
 	C "github.com/pasadizo-net/pasadizo/constant"
 	"github.com/pasadizo-net/pasadizo/option"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 
 	"github.com/stretchr/testify/require"
 )
@@ -65,4 +69,53 @@ func TestRulesReloadable(t *testing.T) {
 	})
 	require.ErrorContains(t, RulesReloadable([]option.Rule{shared}, []option.Rule{shared, domain}, nil, nil), "fair_share")
 	require.ErrorContains(t, RulesReloadable([]option.Rule{domain}, []option.Rule{shared}, nil, nil), "fair_share")
+}
+
+// countTestManager has replaced the outbound tagged "a" by the time a
+// connection that resolved the old instance is counted.
+type countTestManager struct {
+	adapter.OutboundManager
+	current  adapter.Outbound
+	released int
+}
+
+type countTestConnection struct {
+	manager *countTestManager
+}
+
+func (c countTestConnection) Move(from adapter.Outbound, to adapter.Outbound) {}
+
+func (c countTestConnection) Release() {
+	c.manager.released++
+}
+
+func (m *countTestManager) Outbound(tag string) (adapter.Outbound, bool) {
+	return m.current, tag == m.current.Tag()
+}
+
+func (m *countTestManager) Default() adapter.Outbound {
+	return m.current
+}
+
+func (m *countTestManager) TrackConnection(closer io.Closer, chain ...adapter.Outbound) (adapter.CountedConnection, bool) {
+	if chain[0] != m.current {
+		return nil, false
+	}
+	return countTestConnection{m}, true
+}
+
+func TestCountConnectionResolvesReplacedOutbound(t *testing.T) {
+	t.Parallel()
+	for _, byDefault := range []bool{false, true} {
+		old, replacement := newReportTestOutbound("a"), newReportTestOutbound("a")
+		manager := &countTestManager{current: &replacement}
+		router := &Router{outbound: manager}
+		ctx, selected, chain, onClose, err := router.countConnection(t.Context(), &old, byDefault, []adapter.Outbound{&old}, N.NetworkTCP, M.Socksaddr{}, io.NopCloser(nil), nil)
+		require.NoError(t, err)
+		require.Same(t, &replacement, selected)
+		require.Equal(t, []adapter.Outbound{&replacement}, chain)
+		require.NotNil(t, adapter.CountedConnectionFromContext(ctx))
+		onClose(nil)
+		require.Equal(t, 1, manager.released)
+	}
 }

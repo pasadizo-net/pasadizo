@@ -22,7 +22,6 @@ type DetourDialer struct {
 	detour                  string
 	defaultOutbound         bool
 	disableEmptyDirectCheck bool
-	dialer                  N.Dialer
 	outbound                adapter.Outbound
 	metrics                 *metrics.Registry
 	initOnce                sync.Once
@@ -53,8 +52,23 @@ func InitializeDetour(dialer N.Dialer) error {
 }
 
 func (d *DetourDialer) Dialer() (N.Dialer, error) {
+	return d.detourOutbound()
+}
+
+// detourOutbound returns the outbound the detour names now, which is not the
+// one it found first when a reload replaced that one.
+func (d *DetourDialer) detourOutbound() (adapter.Outbound, error) {
 	d.initOnce.Do(d.init)
-	return d.dialer, d.initErr
+	if d.initErr != nil {
+		return nil, d.initErr
+	}
+	if d.detour == "" {
+		return d.outboundManager.Default(), nil
+	}
+	if outbound, loaded := d.outboundManager.Outbound(d.detour); loaded {
+		return outbound, nil
+	}
+	return d.outbound, nil
 }
 
 func (d *DetourDialer) init() {
@@ -77,18 +91,17 @@ func (d *DetourDialer) init() {
 			}
 		}
 	}
-	d.dialer = dialer
 	d.outbound = dialer
 }
 
 func (d *DetourDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	_, err := d.Dialer()
+	outbound, err := d.detourOutbound()
 	if err != nil {
 		return nil, err
 	}
 	// A destination error behind this detour is an error of the hop that
 	// dialed through it, not of the final destination.
-	conn, err := d.metrics.DialContext(ctx, d.outbound, network, destination)
+	conn, err := d.metrics.DialContext(ctx, outbound, network, destination)
 	if err != nil {
 		return nil, adapter.AsServerError(err)
 	}
@@ -96,11 +109,11 @@ func (d *DetourDialer) DialContext(ctx context.Context, network string, destinat
 }
 
 func (d *DetourDialer) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
-	_, err := d.Dialer()
+	outbound, err := d.detourOutbound()
 	if err != nil {
 		return nil, err
 	}
-	return d.metrics.ListenPacket(ctx, d.outbound, destination)
+	return d.metrics.ListenPacket(ctx, outbound, destination)
 }
 
 func (d *DetourDialer) Upstream() any {
