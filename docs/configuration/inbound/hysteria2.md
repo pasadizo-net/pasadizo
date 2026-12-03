@@ -6,6 +6,7 @@ icon: material/alert-decagram
 
     :material-plus: [careful_resume](#careful_resume)  
     :material-plus: [brutal_policing_aware](#brutal_policing_aware)  
+    :material-plus: [bbr_policer_detection](#bbr_policer_detection)  
     :material-plus: [multipath](#multipath)
 
 !!! quote "Changes in sing-box 1.14.0"
@@ -47,6 +48,7 @@ icon: material/alert-decagram
 
   "masquerade": "", // or {}
   "bbr_profile": "",
+  "bbr_policer_detection": false,
   "brutal_debug": false,
   "brutal_policing_aware": false,
   "careful_resume": {
@@ -207,6 +209,26 @@ Fixed response content.
 BBR congestion control algorithm profile, one of `conservative` `standard` `aggressive`.
 
 `standard` is used by default.
+
+#### bbr_policer_detection
+
+!!! question "Pasadizo only"
+
+Make BBR look for a token-bucket policer on the path to the client, and hold its pacing rate at the rate of the policer.
+
+A token-bucket policer passes a burst, then a fixed rate, and drops the rest without delay. BBR does not see it: its bandwidth is the best delivery rate of ten rounds, so a burst that the bucket passed becomes the rate it sends at, and everything above the rate of the policer is lost. On a line with a policer at 115 Mbit/s a transfer lost 14 % of its packets this way.
+
+With this option the sender asks whether the loss follows the send rate, after R-TCP (Zhu et al., NSDI 2026). When the 8 rounds of a gain cycle lose 8 % or more, with no queue on the path and no pause in sending, it paces for 4 rounds at 95 % of the rate that arrived. If the loss falls, it paces at 1.2 times that rate, and the loss must come back for 3 rounds in a row. Then it paces at 95 % again, and the loss must go again. The loss that stays is the random loss, and the cap is the send rate that delivers the rate of the policer. Steady random loss fails the first test, and a bottleneck that queues before it drops fails the queue test.
+
+While the cap holds, the sender measures the random loss again and probes above the cap: first after 20 rounds, then at twice the interval each time, up to 160 rounds. A probe without loss removes the cap, and so does a queue. Only the pacing rate changes: the bandwidth filter, the gain cycle and the congestion window of BBR are the same.
+
+In a simulation (200 Mbit/s, 100 ms RTT, a policer at 115 Mbit/s) the loss is the random loss plus 0.4 to 1.5 points, where plain BBR loses 9 to 13 %, and the delivery rate is within 2 % of plain BBR. Steady random loss of 5 % or 12 % gives no cap. It was not yet measured on a real line.
+
+What it cannot tell apart: a bottleneck with a very short queue looks like a policer and gets a cap at its rate; a burst of random loss in step with the tests can give a cap, which the next probe removes (1 of 60 simulated runs, for 6 seconds); a policer that costs less than about 3 points of loss is left alone. After a policer lifts, the cap stays until the next probe, up to 160 rounds. A flow that pauses in most rounds gets no detection, and a limit under 50 packets per round (about 5 Mbit/s at 100 ms RTT) is not taken.
+
+Set the log level to `debug` to see each decision: the lines start with `Policer: `, and `policed: rate ..., depth ..., random loss ..., cap ...` is a verdict.
+
+It applies to the data this inbound sends to its clients (their downloads) over BBR, that is to a client that does not set `down_mbps`, or to every client with `ignore_client_bandwidth`, and to every path of `multipath`. For uploads, set it on the client.
 
 #### brutal_debug
 

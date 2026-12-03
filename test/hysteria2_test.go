@@ -15,27 +15,36 @@ import (
 
 func TestHysteria2Self(t *testing.T) {
 	t.Run("self", func(t *testing.T) {
-		testHysteria2Self(t, "", false, false)
+		testHysteria2Self(t, "", false, false, false)
 	})
 	t.Run("self-salamander", func(t *testing.T) {
-		testHysteria2Self(t, "password", false, false)
+		testHysteria2Self(t, "password", false, false, false)
 	})
 	t.Run("self-hop", func(t *testing.T) {
-		testHysteria2Self(t, "", true, false)
+		testHysteria2Self(t, "", true, false, false)
 	})
 	t.Run("self-hop-salamander", func(t *testing.T) {
-		testHysteria2Self(t, "password", true, false)
+		testHysteria2Self(t, "password", true, false, false)
 	})
 	t.Run("self-brutal-policing-aware", func(t *testing.T) {
-		testHysteria2Self(t, "", false, true)
+		testHysteria2Self(t, "", false, true, false)
+	})
+	t.Run("self-bbr-policer-detection", func(t *testing.T) {
+		testHysteria2Self(t, "", false, false, true)
 	})
 }
 
 func TestHysteria2Hop(t *testing.T) {
-	testHysteria2Self(t, "password", true, false)
+	testHysteria2Self(t, "password", true, false, false)
 }
 
-func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, brutalPolicingAware bool) {
+func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, brutalPolicingAware bool, bbrPolicerDetection bool) {
+	// Without a rate both sides send with BBR, which is the sender that the
+	// policer detection is part of.
+	mbps := 100
+	if bbrPolicerDetection {
+		mbps = 0
+	}
 	_, certPem, keyPem := createSelfSignedCertificate(t, "example.org")
 	var obfs *option.Hysteria2Obfs
 	if salamanderPassword != "" {
@@ -71,8 +80,8 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, br
 						Listen:     common.Ptr(badoption.Addr(netip.IPv4Unspecified())),
 						ListenPort: serverPort,
 					},
-					UpMbps:   100,
-					DownMbps: 100,
+					UpMbps:   mbps,
+					DownMbps: mbps,
 					Obfs:     obfs,
 					Users: []option.Hysteria2User{{
 						Password: "password",
@@ -86,6 +95,7 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, br
 						},
 					},
 					BrutalPolicingAware: brutalPolicingAware,
+					BBRPolicerDetection: bbrPolicerDetection,
 				},
 			},
 		},
@@ -103,12 +113,13 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, br
 					},
 					ServerPorts: serverPorts,
 					HopInterval: badoption.Duration(hopInterval),
-					UpMbps:      100,
-					DownMbps:    100,
+					UpMbps:      mbps,
+					DownMbps:    mbps,
 					Obfs:        obfs,
 					Password:    "password",
 
 					BrutalPolicingAware: brutalPolicingAware,
+					BBRPolicerDetection: bbrPolicerDetection,
 					OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 						TLS: &option.OutboundTLSOptions{
 							Enabled:         true,
