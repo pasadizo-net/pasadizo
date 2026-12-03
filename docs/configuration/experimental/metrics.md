@@ -76,6 +76,11 @@ The response is in the Prometheus text format, version 0.0.4. The Clash API's `G
 | `sing_box_inbound_transport_packets_received_total` | counter | `inbound`   | Packets received on the open connections                             |
 | `sing_box_inbound_transport_packets_lost_total` | counter | `inbound`       | Packets declared lost on the open connections. `rate()` of it over `rate()` of the sent packets is the loss of the paths to the clients, in the direction the inbound sends |
 | `sing_box_group_selected`                   | gauge   | `group`, `outbound` | `1` for the selected member of an outbound group, `0` for the others |
+| `sing_box_brutal_budget_rate_bytes_per_second` | gauge | `budget`           | Rate of a shared Brutal budget of Hysteria2 (`brutal_budget`): the highest `mbps` of its senders, in bytes per second; 0 without a sender. This and the next four exist for each budget that a sender named since the start |
+| `sing_box_brutal_budget_senders`            | gauge   | `budget`            | Senders in the budget, one per QUIC connection or multipath path that names it |
+| `sing_box_brutal_budget_demand_bytes_per_second` | gauge | `budget`         | What the senders would send without the budget, as its last split estimated from what each sent. Above the rate, the budget holds the senders back |
+| `sing_box_brutal_budget_share_bytes_per_second` | gauge | `budget`          | Sum of the shares that the budget gave its senders; never above the rate |
+| `sing_box_brutal_budget_sent_bytes_total`   | counter | `budget`            | Bytes of the QUIC packets that the senders sent, retransmissions included |
 | `sing_box_inbound_connections_total`        | counter | `inbound`, `network` | Connections accepted per inbound; `network` is `tcp` or `udp`       |
 | `sing_box_inbound_errors_total`             | counter | `inbound`           | Inbound connections that failed to route or to dial their outbound   |
 | `sing_box_outbound_dials_total`             | counter | `outbound`          | Dials through the outbound                                           |
@@ -93,6 +98,8 @@ A dial is counted on every outbound that opens one: the outbound that handles a 
 The dial duration buckets are `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10` and `30` seconds.
 
 The transport counters are sums over the connections that are open at the scrape. An inbound has one connection per client, so the sum falls each time a client disconnects, and Prometheus takes each fall for a counter reset: `rate()` shows a spike when a client with a long connection leaves. An inbound also counts a connection that never authenticated, for example a probe that a Hysteria2 inbound answered with its masquerade.
+
+The Brutal budgets are known in the whole process, so the metrics show every budget of the process, those of inbounds and of outbounds. A budget appears with its first sender, that is when the first connection that names it opens, and not when the configuration is read. It stays after its last sender left, with 0 senders, a rate and a share of 0, and its sent bytes; the counter does not fall when a sender leaves, and goes on after a reload. The demand and the share change every 100 milliseconds, so a scrape shows one moment of them; `rate()` of the sent bytes is the rate the senders really sent.
 
 `sing_box_inbound_errors_total` does not count connections that a client closed or canceled, nor connections that a `reject` rule refused.
 

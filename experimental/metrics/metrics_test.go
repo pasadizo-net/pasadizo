@@ -223,3 +223,44 @@ func TestWriteMetricsWithoutSources(t *testing.T) {
 	writeMetrics(&buffer, &metricsSnapshot{StartTime: time.UnixMilli(1764230000250)})
 	require.NotContains(t, buffer.String(), "sing_box_source_")
 }
+
+func TestWriteBudgetMetrics(t *testing.T) {
+	t.Parallel()
+	var buffer bytes.Buffer
+	writeMetrics(&buffer, &metricsSnapshot{
+		StartTime: time.UnixMilli(1764230000250),
+		Budgets: []budgetMetrics{
+			{Name: "house", Rate: 23750000, Senders: 10, Demand: 47500000, Share: 23749990, Sent: 123456789},
+			// every sender left
+			{Name: `odd "name"`, Sent: 42},
+		},
+	})
+	require.Contains(t, buffer.String(), `# HELP sing_box_brutal_budget_rate_bytes_per_second Rate of the shared Brutal budget, the highest that its senders name; 0 without a sender.
+# TYPE sing_box_brutal_budget_rate_bytes_per_second gauge
+sing_box_brutal_budget_rate_bytes_per_second{budget="house"} 23750000
+sing_box_brutal_budget_rate_bytes_per_second{budget="odd \"name\""} 0
+# HELP sing_box_brutal_budget_senders Brutal senders in the budget, one per QUIC connection or path that names it.
+# TYPE sing_box_brutal_budget_senders gauge
+sing_box_brutal_budget_senders{budget="house"} 10
+sing_box_brutal_budget_senders{budget="odd \"name\""} 0
+# HELP sing_box_brutal_budget_demand_bytes_per_second What the senders of the budget would send without it, as its last split estimated from what they sent.
+# TYPE sing_box_brutal_budget_demand_bytes_per_second gauge
+sing_box_brutal_budget_demand_bytes_per_second{budget="house"} 47500000
+sing_box_brutal_budget_demand_bytes_per_second{budget="odd \"name\""} 0
+# HELP sing_box_brutal_budget_share_bytes_per_second Sum of the shares that the budget gave its senders; never above its rate.
+# TYPE sing_box_brutal_budget_share_bytes_per_second gauge
+sing_box_brutal_budget_share_bytes_per_second{budget="house"} 23749990
+sing_box_brutal_budget_share_bytes_per_second{budget="odd \"name\""} 0
+# HELP sing_box_brutal_budget_sent_bytes_total Bytes of the QUIC packets that the senders of the budget sent, retransmissions included.
+# TYPE sing_box_brutal_budget_sent_bytes_total counter
+sing_box_brutal_budget_sent_bytes_total{budget="house"} 123456789
+sing_box_brutal_budget_sent_bytes_total{budget="odd \"name\""} 42
+`)
+}
+
+func TestWriteMetricsWithoutBudgets(t *testing.T) {
+	t.Parallel()
+	var buffer bytes.Buffer
+	writeMetrics(&buffer, &metricsSnapshot{StartTime: time.UnixMilli(1764230000250)})
+	require.NotContains(t, buffer.String(), "sing_box_brutal_budget_")
+}

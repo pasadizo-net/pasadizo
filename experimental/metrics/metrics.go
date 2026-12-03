@@ -62,6 +62,7 @@ type metricsSnapshot struct {
 	Outbounds   []outboundMetrics
 	Inbounds    []inboundMetrics
 	Groups      []groupMetrics
+	Budgets     []budgetMetrics
 	// Sources is nil unless the collector writes per-source metrics.
 	Sources []trafficcontrol.SourceStatistics
 }
@@ -194,6 +195,7 @@ func (c *Collector) snapshot() *metricsSnapshot {
 		}
 		snapshot.Inbounds = append(snapshot.Inbounds, inboundMetric)
 	}
+	snapshot.Budgets = sharedBudgets()
 	if c.sources {
 		snapshot.Sources = c.trafficManager.SourceStatistics(true)
 	}
@@ -300,6 +302,7 @@ func writeMetrics(writer io.Writer, snapshot *metricsSnapshot) {
 			w.sample("sing_box_group_selected", []string{"group", group.Tag, "outbound", member}, value)
 		}
 	}
+	writeBudgetMetrics(w, snapshot.Budgets)
 
 	if snapshot.Sources != nil {
 		w.header("sing_box_source_connections", "gauge", "Number of open connections per source address and inbound.")
