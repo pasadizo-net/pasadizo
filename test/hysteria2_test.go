@@ -43,11 +43,12 @@ func TestHysteria2Hop(t *testing.T) {
 
 func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, brutalPolicingAware bool, bbrPolicerDetection bool, brutalBudget bool) {
 	// Both sides send with Brutal at 100 Mbit/s, and each has a budget of its own
-	// that is under that rate, so the budget is what holds the sender.
+	// that is under that rate, so the budget is what holds the sender. The
+	// outbound names a weight, which the only sender of a budget does not need.
 	var inboundBudget, outboundBudget *option.Hysteria2BrutalBudget
 	if brutalBudget {
 		inboundBudget = &option.Hysteria2BrutalBudget{Name: "self-inbound", Mbps: 50}
-		outboundBudget = &option.Hysteria2BrutalBudget{Name: "self-outbound", Mbps: 50}
+		outboundBudget = &option.Hysteria2BrutalBudget{Name: "self-outbound", Mbps: 50, Weight: 4}
 	}
 	// Without a rate both sides send with BBR, which is the sender that the
 	// policer detection is part of.

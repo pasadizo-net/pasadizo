@@ -52,7 +52,8 @@ icon: material/alert-decagram
   "bbr_policer_detection": false,
   "brutal_budget": {
     "name": "",
-    "mbps": 0
+    "mbps": 0,
+    "weight": 1
   },
   "brutal_debug": false,
   "brutal_policing_aware": false,
@@ -245,7 +246,8 @@ Share one send rate between the Brutal senders that name the same budget.
 {
   "brutal_budget": {
     "name": "uplink",
-    "mbps": 900
+    "mbps": 900,
+    "weight": 1
   }
 }
 ```
@@ -263,6 +265,14 @@ On a real line of about 190 Mbit/s with a policer at 200 (2026-12-03, four outbo
 With [brutal_policing_aware](#brutal_policing_aware) the sender asks for the rate of that mode, and the budget caps it. Set the budget at or under the rate of the line: a limit that all senders share and that is under the budget is not found by that mode, because the budget gives what one sender frees in a test to the others.
 
 Senders that name one budget with different `mbps` get the highest of those that are connected, and a warning in the log. Set `brutal_debug` to see the share of each sender every two seconds.
+
+`weight` is the weight of each client connection of this inbound in the budget, 1 if it is not set. Senders that the budget holds share it in proportion to their weights: four busy connections of weights 4, 1, 1 and 1 have 4/7, 1/7, 1/7 and 1/7 of the budget. A sender that uses less than its part keeps what it uses and a quarter on top, as with equal weights, and the others share the rest by their weights. What no sender uses goes to the senders by their weights too. With weight 1 everywhere the split is the same as without weights. Senders in one budget may name different weights.
+
+A weight is a share, not a strict priority. A connection with a high weight never takes the whole budget from a busy connection with a low weight: a strict priority would let a busy class starve the others. Interactive traffic (calls, SSH) is light: with equal weights a connection already keeps what it uses while that is under 1/N of the budget, and its weight raises that limit to its weight over the sum of the weights. A weight of 100 beside connections of weight 1 comes close to a priority and still leaves the others 1 %. A weight does not make a connection start faster: its share grows from 1/32 of the budget at most eight times per 100 milliseconds, as with equal weights.
+
+In a simulation with a budget of 190 Mbit/s: one busy connection of weight 4 and three of weight 1 send 108.6 and 27.1 Mbit/s each; when the one of weight 4 has data for 19 Mbit/s, it sends that, and the three others send 55.3 Mbit/s each.
+
+A weight is per connection, not per stream, and every client connection of an inbound has the weight of that inbound. To give some clients more of the budget, give them an inbound of their own with a higher weight in the same budget.
 
 The [metrics](../experimental/metrics.md#metrics) show each budget: its rate, its senders, their demand and shares, and the bytes they sent (`sing_box_brutal_budget_*`).
 

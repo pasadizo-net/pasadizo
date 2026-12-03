@@ -95,6 +95,13 @@ func TestBrutalBudgetOptions(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestBrutalBudgetWeight(t *testing.T) {
+	t.Parallel()
+	require.Zero(t, brutalBudgetWeight(nil))
+	require.Zero(t, brutalBudgetWeight(&option.Hysteria2BrutalBudget{Name: "house", Mbps: 190}))
+	require.Equal(t, uint32(4), brutalBudgetWeight(&option.Hysteria2BrutalBudget{Name: "house", Mbps: 190, Weight: 4}))
+}
+
 func TestNewOutboundInvalidConnections(t *testing.T) {
 	t.Parallel()
 	_, err := NewOutbound(context.Background(), nil, log.NewNOPFactory().NewLogger("test"), "test", option.Hysteria2OutboundOptions{

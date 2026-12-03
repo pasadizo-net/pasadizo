@@ -195,6 +195,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		BBRPolicerDetection: options.BBRPolicerDetection,
 		BrutalBudget:        brutalBudget,
 		BrutalBudgetBPS:     brutalBudgetBPS,
+		BrutalBudgetWeight:  brutalBudgetWeight(options.BrutalBudget),
 	}
 	clients := make([]*hysteria2.Client, connections)
 	for i := range clients {
@@ -224,6 +225,15 @@ func brutalBudgetOptions(budget *option.Hysteria2BrutalBudget) (string, uint64, 
 		return "", 0, E.New("brutal_budget: missing mbps")
 	}
 	return budget.Name, uint64(budget.Mbps * hysteria.MbpsToBps), nil
+}
+
+// brutalBudgetWeight gives the weight of the budget of the options, and zero
+// (which is one) without a budget or a weight.
+func brutalBudgetWeight(budget *option.Hysteria2BrutalBudget) uint32 {
+	if budget == nil {
+		return 0
+	}
+	return budget.Weight
 }
 
 // splitBandwidth divides the configured bandwidth of the outbound evenly

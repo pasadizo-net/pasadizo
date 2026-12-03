@@ -225,6 +225,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		BBRPolicerDetection:   options.BBRPolicerDetection,
 		BrutalBudget:          brutalBudget,
 		BrutalBudgetBPS:       brutalBudgetBPS,
+		BrutalBudgetWeight:    brutalBudgetWeight(options.BrutalBudget),
 	})
 	if err != nil {
 		return nil, err
