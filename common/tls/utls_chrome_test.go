@@ -5,8 +5,10 @@ package tls
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -217,5 +219,51 @@ func handshakeChrome158(t *testing.T, config *UTLSClientConfig, serverConfig *tl
 	case err = <-serverErr:
 		require.NoError(t, err)
 		return state, tls.ConnectionState{}
+	}
+}
+
+// newMLDSATestServerConfig serves an ML-DSA-44 certificate and an ECDSA one
+// for chromeCaptureServerName, and returns a pool that trusts both.
+func newMLDSATestServerConfig(t *testing.T) (*tls.Config, *x509.CertPool) {
+	t.Helper()
+	pool := x509.NewCertPool()
+	newCertificate := func(key crypto.Signer) tls.Certificate {
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject:      pkix.Name{CommonName: chromeCaptureServerName},
+			DNSNames:     []string{chromeCaptureServerName},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(time.Hour),
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+		require.NoError(t, err)
+		certificate, err := x509.ParseCertificate(der)
+		require.NoError(t, err)
+		pool.AddCert(certificate)
+		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: certificate}
+	}
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	return &tls.Config{
+		Certificates: []tls.Certificate{newCertificate(mldsaKey), newCertificate(ecdsaKey)},
+		NextProtos:   []string{"h2", "http/1.1"},
+	}, pool
+}
+
+// A server with an ML-DSA and an ECDSA certificate picks ML-DSA for a client
+// that offers it, as Chrome 158 does; the client must verify it.
+func TestUTLSChrome158MLDSACertificate(t *testing.T) {
+	t.Parallel()
+	serverConfig, pool := newMLDSATestServerConfig(t)
+	for _, fingerprint := range []uTLSFingerprint{fingerprintChrome158, fingerprintChrome133} {
+		config := newChromeTestConfig(fingerprint)
+		config.config.InsecureSkipVerify = false
+		config.config.RootCAs = pool
+		state, _ := handshakeChrome158(t, config, serverConfig)
+		require.Len(t, state.PeerCertificates, 1)
+		require.Len(t, state.VerifiedChains, 1, fingerprint.id.Version)
+		t.Logf("%s: %T", fingerprint.id.Version, state.PeerCertificates[0].PublicKey)
 	}
 }
