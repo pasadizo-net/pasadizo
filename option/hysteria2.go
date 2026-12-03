@@ -30,6 +30,10 @@ type Hysteria2InboundOptions struct {
 	Multipath   *Hysteria2InboundMultipath `json:"multipath,omitempty"`
 
 	CarefulResume *Hysteria2CarefulResumeOptions `json:"careful_resume,omitempty"`
+
+	// BrutalPolicingAware makes Brutal lower its rate when the path cannot carry
+	// it, and never send above the configured rate.
+	BrutalPolicingAware bool `json:"brutal_policing_aware,omitempty"`
 }
 
 // Hysteria2CarefulResumeOptions turns on Careful Resume (RFC 9959) for the
@@ -257,6 +261,10 @@ type Hysteria2OutboundOptions struct {
 	Multipath           *Hysteria2OutboundMultipath `json:"multipath,omitempty"`
 
 	CarefulResume *Hysteria2CarefulResumeOptions `json:"careful_resume,omitempty"`
+
+	// BrutalPolicingAware makes Brutal lower its rate when the path cannot carry
+	// it, and never send above the configured rate.
+	BrutalPolicingAware bool `json:"brutal_policing_aware,omitempty"`
 }
 
 type HysteriaRealmUser struct {

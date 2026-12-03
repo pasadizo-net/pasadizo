@@ -5,6 +5,7 @@ icon: material/alert-decagram
 !!! quote "Changes in Pasadizo"
 
     :material-plus: [careful_resume](#careful_resume)  
+    :material-plus: [brutal_policing_aware](#brutal_policing_aware)  
     :material-plus: [multipath](#multipath)
 
 !!! quote "Changes in sing-box 1.14.0"
@@ -47,6 +48,7 @@ icon: material/alert-decagram
   "masquerade": "", // or {}
   "bbr_profile": "",
   "brutal_debug": false,
+  "brutal_policing_aware": false,
   "careful_resume": {
     "enabled": false,
     "lifetime": "",
@@ -209,6 +211,22 @@ BBR congestion control algorithm profile, one of `conservative` `standard` `aggr
 #### brutal_debug
 
 Enable debug information logging for Hysteria Brutal CC.
+
+#### brutal_policing_aware
+
+!!! question "Pasadizo only"
+
+Make Brutal lower its rate when the path to the client cannot carry it. Brutal sends at the rate the client asked for whatever happens, which is right when the path loses packets at random and wrong when it has a limit below that rate (a policer, a shaper, a slower link): everything above the limit is lost, and Brutal then sends more to make up for the loss.
+
+Random loss takes the same share of the packets at every rate, and a limit takes only what is above it. So when two periods in a row (one second each, or 8 round trips if that is longer) lose 1 % or more, the sender spends one period at 95 % of the rate that arrived. If that period loses the same share, the loss is random and the rate stays; the test repeats after 5 seconds, then 10, up to 60, and at once when the loss more than doubles. If it loses less, the path is limited, and the rate becomes the rate that arrived divided by the share the lower rate kept. While the rate is below the configured one, the sender probes: one period at 1.1 times the rate, and it keeps what the path delivered more. A probe that succeeds is followed by larger ones (1.25, 1.5, 2 times), a probe that fails doubles the wait to the next one from 5 up to 30 seconds.
+
+In this mode the sender never sends above the configured rate, and does not send more to make up for loss: with 5 % random loss and 200 Mbit/s configured, 200 Mbit/s leave and 190 arrive, where plain Brutal sends 210. In a simulation with a policer at 115 Mbit/s and 200 configured, the rate is at the limit after 3 seconds and the loss after that is 0.4 %, where plain Brutal sends 250 Mbit/s and loses 54 %.
+
+What it cannot tell apart: random loss that stops in the same second as the test looks like a limit, and costs speed until the probes have raised the rate again; a limit within 3 % of the rate, or one that loses less than 1 %, is left alone. A policer with a large burst lets each probe through for a moment, and the sender then loses a few per cent for some seconds until the next test takes the gain back.
+
+Set `brutal_debug` to see each decision in the log.
+
+It applies to the data this inbound sends to its clients (their downloads) over Brutal, that is to a client that sets `down_mbps`. For uploads, set it on the client.
 
 #### careful_resume
 

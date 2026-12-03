@@ -7324,6 +7324,9 @@
             },
             "careful_resume": {
               "$ref": "#/$defs/Hysteria2CarefulResumeOptions"
+            },
+            "brutal_policing_aware": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -13024,6 +13027,9 @@
             },
             "careful_resume": {
               "$ref": "#/$defs/Hysteria2CarefulResumeOptions"
+            },
+            "brutal_policing_aware": {
+              "type": "boolean"
             }
           },
           "required": [
