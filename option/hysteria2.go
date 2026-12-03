@@ -38,6 +38,18 @@ type Hysteria2InboundOptions struct {
 	// BBRPolicerDetection makes BBR look for a token-bucket policer on the path
 	// and hold its pacing rate at the rate of the policer.
 	BBRPolicerDetection bool `json:"bbr_policer_detection,omitempty"`
+
+	// BrutalBudget is a send rate that the Brutal senders of every Hysteria2
+	// inbound and outbound that names it share.
+	BrutalBudget *Hysteria2BrutalBudget `json:"brutal_budget,omitempty"`
+}
+
+// Hysteria2BrutalBudget names a send rate that Brutal senders share: each sends
+// at its own rate at most, and all that name the budget together send at most
+// Mbps. The name is known in the whole process.
+type Hysteria2BrutalBudget struct {
+	Name string `json:"name,omitempty"`
+	Mbps int    `json:"mbps,omitempty"`
 }
 
 // Hysteria2CarefulResumeOptions turns on Careful Resume (RFC 9959) for the
@@ -273,6 +285,10 @@ type Hysteria2OutboundOptions struct {
 	// BBRPolicerDetection makes BBR look for a token-bucket policer on the path
 	// and hold its pacing rate at the rate of the policer.
 	BBRPolicerDetection bool `json:"bbr_policer_detection,omitempty"`
+
+	// BrutalBudget is a send rate that the Brutal senders of every Hysteria2
+	// inbound and outbound that names it share.
+	BrutalBudget *Hysteria2BrutalBudget `json:"brutal_budget,omitempty"`
 }
 
 type HysteriaRealmUser struct {

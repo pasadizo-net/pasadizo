@@ -6,6 +6,7 @@ icon: material/alert-decagram
 
     :material-plus: [careful_resume](#careful_resume)  
     :material-plus: [brutal_policing_aware](#brutal_policing_aware)  
+    :material-plus: [brutal_budget](#brutal_budget)  
     :material-plus: [bbr_policer_detection](#bbr_policer_detection)  
     :material-plus: [multipath](#multipath)
 
@@ -49,6 +50,10 @@ icon: material/alert-decagram
   "masquerade": "", // or {}
   "bbr_profile": "",
   "bbr_policer_detection": false,
+  "brutal_budget": {
+    "name": "",
+    "mbps": 0
+  },
   "brutal_debug": false,
   "brutal_policing_aware": false,
   "careful_resume": {
@@ -229,6 +234,35 @@ What it cannot tell apart: a bottleneck with a very short queue looks like a pol
 Set the log level to `debug` to see each decision: the lines start with `Policer: `, and `policed: rate ..., depth ..., random loss ..., cap ...` is a verdict.
 
 It applies to the data this inbound sends to its clients (their downloads) over BBR, that is to a client that does not set `down_mbps`, or to every client with `ignore_client_bandwidth`, and to every path of `multipath`. For uploads, set it on the client.
+
+#### brutal_budget
+
+!!! question "Pasadizo only"
+
+Share one send rate between the Brutal senders that name the same budget.
+
+```json
+{
+  "brutal_budget": {
+    "name": "uplink",
+    "mbps": 900
+  }
+}
+```
+
+Brutal is per connection: the inbound sends to each client at the `down_mbps` the client asked for, whatever the other connections do. Clients that together ask for more than the line of the server carries then lose what is above it. With a budget each client can ask for its own line, and the inbound never sends more than the budget to all of them together.
+
+A budget is known by its name in the whole process. Every Hysteria2 inbound and outbound that names it, and every connection of each, is one sender in it. Each sender may send at its own rate, and the senders together send at most `mbps`. The split is made again every 100 milliseconds, by what each sender sent in the last one. A sender that used less than its share keeps what it used and a quarter on top. The rest goes in equal parts to the senders that used their shares. So one busy connection has almost the whole budget, N busy connections have 1/N each, and an idle connection keeps 1/400 of it. A connection that starts has its fair share after 300 to 400 milliseconds.
+
+The budget is the rate on the wire. Brutal sends more than its rate to make up for loss, and with a budget it does that inside its share: senders that the budget holds send the budget and no more. Above it there is only the burst of the pacers, 4 milliseconds of the budget once.
+
+In a simulation with a budget of 190 Mbit/s and every sender at 190: one busy connection sends 190 Mbit/s; 2, 4 and 8 busy connections send 190 together, in equal parts, where two without a budget send 380; one busy connection beside seven idle ones sends 186. It was not yet measured on a real line.
+
+With [brutal_policing_aware](#brutal_policing_aware) the sender asks for the rate of that mode, and the budget caps it. Set the budget at or under the rate of the line: a limit that all senders share and that is under the budget is not found by that mode, because the budget gives what one sender frees in a test to the others.
+
+Senders that name one budget with different `mbps` get the highest of those that are connected, and a warning in the log. Set `brutal_debug` to see the share of each sender every two seconds.
+
+It applies to the data this inbound sends to its clients (their downloads) over Brutal, that is to a client that sets `down_mbps`. For uploads, set it on the client.
 
 #### brutal_debug
 

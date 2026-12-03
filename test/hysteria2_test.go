@@ -15,30 +15,40 @@ import (
 
 func TestHysteria2Self(t *testing.T) {
 	t.Run("self", func(t *testing.T) {
-		testHysteria2Self(t, "", false, false, false)
+		testHysteria2Self(t, "", false, false, false, false)
 	})
 	t.Run("self-salamander", func(t *testing.T) {
-		testHysteria2Self(t, "password", false, false, false)
+		testHysteria2Self(t, "password", false, false, false, false)
 	})
 	t.Run("self-hop", func(t *testing.T) {
-		testHysteria2Self(t, "", true, false, false)
+		testHysteria2Self(t, "", true, false, false, false)
 	})
 	t.Run("self-hop-salamander", func(t *testing.T) {
-		testHysteria2Self(t, "password", true, false, false)
+		testHysteria2Self(t, "password", true, false, false, false)
 	})
 	t.Run("self-brutal-policing-aware", func(t *testing.T) {
-		testHysteria2Self(t, "", false, true, false)
+		testHysteria2Self(t, "", false, true, false, false)
 	})
 	t.Run("self-bbr-policer-detection", func(t *testing.T) {
-		testHysteria2Self(t, "", false, false, true)
+		testHysteria2Self(t, "", false, false, true, false)
+	})
+	t.Run("self-brutal-budget", func(t *testing.T) {
+		testHysteria2Self(t, "", false, false, false, true)
 	})
 }
 
 func TestHysteria2Hop(t *testing.T) {
-	testHysteria2Self(t, "password", true, false, false)
+	testHysteria2Self(t, "password", true, false, false, false)
 }
 
-func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, brutalPolicingAware bool, bbrPolicerDetection bool) {
+func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, brutalPolicingAware bool, bbrPolicerDetection bool, brutalBudget bool) {
+	// Both sides send with Brutal at 100 Mbit/s, and each has a budget of its own
+	// that is under that rate, so the budget is what holds the sender.
+	var inboundBudget, outboundBudget *option.Hysteria2BrutalBudget
+	if brutalBudget {
+		inboundBudget = &option.Hysteria2BrutalBudget{Name: "self-inbound", Mbps: 50}
+		outboundBudget = &option.Hysteria2BrutalBudget{Name: "self-outbound", Mbps: 50}
+	}
 	// Without a rate both sides send with BBR, which is the sender that the
 	// policer detection is part of.
 	mbps := 100
@@ -96,6 +106,7 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, br
 					},
 					BrutalPolicingAware: brutalPolicingAware,
 					BBRPolicerDetection: bbrPolicerDetection,
+					BrutalBudget:        inboundBudget,
 				},
 			},
 		},
@@ -120,6 +131,7 @@ func testHysteria2Self(t *testing.T, salamanderPassword string, portHop bool, br
 
 					BrutalPolicingAware: brutalPolicingAware,
 					BBRPolicerDetection: bbrPolicerDetection,
+					BrutalBudget:        outboundBudget,
 					OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 						TLS: &option.OutboundTLSOptions{
 							Enabled:         true,
