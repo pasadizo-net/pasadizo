@@ -35,7 +35,7 @@ type UTLSClientConfig struct {
 	disableSNI            bool
 	verifyServerName      bool
 	handshakeTimeout      time.Duration
-	id                    utls.ClientHelloID
+	fingerprint           uTLSFingerprint
 	fragment              bool
 	fragmentFallbackDelay time.Duration
 	recordFragment        bool
@@ -93,7 +93,11 @@ func (c *UTLSClientConfig) Client(conn net.Conn) (Conn, error) {
 		return nil, err
 	}
 	config := c.config.Clone()
-	return &utlsALPNWrapper{utlsConnWrapper{utls.UClient(conn, config, c.id), config}, c.config.NextProtos}, nil
+	uConn, err := c.fingerprint.newUConn(conn, config)
+	if err != nil {
+		return nil, err
+	}
+	return &utlsALPNWrapper{utlsConnWrapper{uConn, config}, c.config.NextProtos}, nil
 }
 
 func (c *UTLSClientConfig) SetSessionIDGenerator(generator func(clientHello []byte, sessionID []byte) error) {
@@ -108,7 +112,7 @@ func (c *UTLSClientConfig) Clone() Config {
 		disableSNI:            c.disableSNI,
 		verifyServerName:      c.verifyServerName,
 		handshakeTimeout:      c.handshakeTimeout,
-		id:                    c.id,
+		fingerprint:           c.fingerprint,
 		fragment:              c.fragment,
 		fragmentFallbackDelay: c.fragmentFallbackDelay,
 		recordFragment:        c.recordFragment,
@@ -350,7 +354,7 @@ func newUTLSClient(ctx context.Context, logger logger.ContextLogger, serverAddre
 	if err != nil {
 		return nil, err
 	}
-	id, err := uTLSClientHelloID(options.UTLS.Fingerprint)
+	fingerprint, err := uTLSClientFingerprint(options.UTLS.Fingerprint)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +365,7 @@ func newUTLSClient(ctx context.Context, logger logger.ContextLogger, serverAddre
 		disableSNI:            options.DisableSNI,
 		verifyServerName:      options.DisableSNI && !options.Insecure,
 		handshakeTimeout:      handshakeTimeout,
-		id:                    id,
+		fingerprint:           fingerprint,
 		fragment:              options.Fragment,
 		fragmentFallbackDelay: time.Duration(options.FragmentFallbackDelay),
 		recordFragment:        options.RecordFragment,
@@ -393,15 +397,15 @@ func newUTLSClient(ctx context.Context, logger logger.ContextLogger, serverAddre
 }
 
 var (
-	randomFingerprint     utls.ClientHelloID
-	randomizedFingerprint utls.ClientHelloID
+	randomFingerprint     uTLSFingerprint
+	randomizedFingerprint uTLSFingerprint
 )
 
 func init() {
-	modernFingerprints := []utls.ClientHelloID{
-		utls.HelloChrome_Auto,
-		utls.HelloFirefox_Auto,
-		utls.HelloSafari_Auto,
+	modernFingerprints := []uTLSFingerprint{
+		fingerprintChrome,
+		presetFingerprint(utls.HelloFirefox_Auto),
+		presetFingerprint(utls.HelloSafari_Auto),
 	}
 	randomFingerprint = modernFingerprints[rand.Intn(len(modernFingerprints))]
 
@@ -410,36 +414,41 @@ func init() {
 	weights.FirstKeyShare_Set_CurveP256 = 0
 	weights.CurveIDs_Append_X25519 = 1
 	weights.KeyShare_Append_RandomGroups = 1
-	randomizedFingerprint = utls.HelloRandomized
-	randomizedFingerprint.Seed, _ = utls.NewPRNGSeed()
-	randomizedFingerprint.Weights = &weights
+	randomized := utls.HelloRandomized
+	randomized.Seed, _ = utls.NewPRNGSeed()
+	randomized.Weights = &weights
+	randomizedFingerprint = presetFingerprint(randomized)
 }
 
-func uTLSClientHelloID(name string) (utls.ClientHelloID, error) {
+func uTLSClientFingerprint(name string) (uTLSFingerprint, error) {
 	switch name {
 	case "chrome_psk", "chrome_psk_shuffle", "chrome_padding_psk_shuffle", "chrome_pq", "chrome_pq_psk":
 		fallthrough
 	case "chrome", "":
-		return utls.HelloChrome_Auto, nil
+		return fingerprintChrome, nil
+	case "chrome_158":
+		return fingerprintChrome158, nil
+	case "chrome_133":
+		return fingerprintChrome133, nil
 	case "firefox":
-		return utls.HelloFirefox_Auto, nil
+		return presetFingerprint(utls.HelloFirefox_Auto), nil
 	case "edge":
-		return utls.HelloEdge_Auto, nil
+		return presetFingerprint(utls.HelloEdge_Auto), nil
 	case "safari":
-		return utls.HelloSafari_Auto, nil
+		return presetFingerprint(utls.HelloSafari_Auto), nil
 	case "360":
-		return utls.Hello360_Auto, nil
+		return presetFingerprint(utls.Hello360_Auto), nil
 	case "qq":
-		return utls.HelloQQ_Auto, nil
+		return presetFingerprint(utls.HelloQQ_Auto), nil
 	case "ios":
-		return utls.HelloIOS_Auto, nil
+		return presetFingerprint(utls.HelloIOS_Auto), nil
 	case "android":
-		return utls.HelloAndroid_11_OkHttp, nil
+		return presetFingerprint(utls.HelloAndroid_11_OkHttp), nil
 	case "random":
 		return randomFingerprint, nil
 	case "randomized":
 		return randomizedFingerprint, nil
 	default:
-		return utls.ClientHelloID{}, E.New("unknown uTLS fingerprint: ", name)
+		return uTLSFingerprint{}, E.New("unknown uTLS fingerprint: ", name)
 	}
 }

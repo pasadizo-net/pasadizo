@@ -43,9 +43,9 @@ func TestUTLSChromeExportsKeyingMaterial(t *testing.T) {
 	require.NoError(t, err)
 	serverConfig := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, NextProtos: []string{"h2", "http/1.1"}}
 	config := &UTLSClientConfig{
-		ctx:    context.Background(),
-		config: &utls.Config{ServerName: "example.com", InsecureSkipVerify: true, NextProtos: []string{"h2", "http/1.1"}},
-		id:     utls.HelloChrome_Auto,
+		ctx:         context.Background(),
+		config:      &utls.Config{ServerName: "example.com", InsecureSkipVerify: true, NextProtos: []string{"h2", "http/1.1"}},
+		fingerprint: fingerprintChrome,
 	}
 
 	dial := func() ([]byte, []byte, []byte) {

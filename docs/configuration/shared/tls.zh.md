@@ -553,6 +553,14 @@ TLS 握手超时，采用 golang 的 Duration 格式。
 
     如需 TLS 指纹抵抗，请改用 [NaiveProxy](/zh/configuration/inbound/naive/)。
 
+!!! question "仅 Pasadizo"
+
+    `chrome`（以及空指纹）是 Chrome 158 的 ClientHello，于 2026-12-03 从 Linux 上的 Google Chrome 158.0.8127.107 抓取。uTLS 最新的 Chrome 预设是 Chrome 133，仍可用 `chrome_133` 选择；`chrome_158` 明确指定新的配置。
+
+    与 Chrome 133 相比，Chrome 158 的 `signature_algorithms` 以一个 GREASE 值和三个 ML-DSA 算法开头，并新增 `trust_anchors` 扩展（`0xca34`）。其余部分相同。Chrome 的 ClientHello 改变时，必须更新此配置：`cmd/internal/clienthello` 抓取真实的 Chrome 并与 Pasadizo 比较。
+
+    上游 sing-box 不认识 `chrome_158` 和 `chrome_133`，其 `chrome` 是 Chrome 133。
+
 uTLS 是 "crypto/tls" 的一个分支，它提供了 ClientHello 指纹识别阻力。
 
 可用的指纹值：
@@ -568,6 +576,8 @@ uTLS 是 "crypto/tls" 的一个分支，它提供了 ClientHello 指纹识别阻
     :material-close: chrome_pq_psk
 
 * chrome
+* chrome_158（仅 Pasadizo）
+* chrome_133（仅 Pasadizo）
 * firefox
 * edge
 * safari
