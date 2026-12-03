@@ -4,6 +4,7 @@
     :material-plus: [careful_resume](#careful_resume)  
     :material-plus: [brutal_policing_aware](#brutal_policing_aware)  
     :material-plus: [brutal_budget](#brutal_budget)  
+    :material-plus: [brutal_budget.socket](#brutal_budgetsocket)  
     :material-plus: [bbr_policer_detection](#bbr_policer_detection)  
     :material-plus: [multipath](#multipath)
 
@@ -52,7 +53,8 @@
   "brutal_budget": {
     "name": "",
     "mbps": 0,
-    "weight": 1
+    "weight": 1,
+    "socket": ""
   },
   "brutal_debug": false,
   "brutal_policing_aware": false,
@@ -314,6 +316,44 @@ The weight of an outbound applies to its uploads only. The server sends the down
 The [metrics](../experimental/metrics.md#metrics) show each budget: its rate, its senders, their demand and shares, and the bytes they sent (`sing_box_brutal_budget_*`).
 
 It applies to the data this outbound sends to the server (uploads) over Brutal, that is when `up_mbps` is set, and to the Brutal paths of `multipath`. With `connections`, `up_mbps` is divided between the connections as before, and each connection is a sender in the budget. Downloads are sent by the server: set it on the Pasadizo Hysteria2 inbound there.
+
+#### brutal_budget.socket
+
+!!! question "Pasadizo only"
+
+The absolute path of a Unix socket that makes the budgets of several processes on one host one budget.
+
+```json
+{
+  "brutal_budget": {
+    "name": "house",
+    "mbps": 190,
+    "socket": "/run/pasadizo-budget/house.sock"
+  }
+}
+```
+
+A budget is known only in its own process. Two processes that send over one line, each with a budget of the rate of the line, together send up to twice the line. When both name the same socket they share one budget: each sender gets what it would get if all the senders were in one process.
+
+The first process that finds nobody on the socket listens on it and coordinates. The others connect to it. Every 100 milliseconds each process sends the coordinator what each of its senders asks for, and the coordinator sends each process its share. A process splits its share between its own senders as before. A change reaches the senders one interval later than in one process.
+
+The [weights](#brutal_budget) apply across the processes too: each process sends the weight of each of its senders with what it asks for, and the coordinator splits the rate by the weights of the senders of all the processes. A busy sender of weight 4 in one process and a busy sender of weight 1 in another have 4/5 and 1/5 of the budget, not a half each.
+
+When the coordinator ends, the others keep their last share, and one of them takes over at its next interval. For 500 milliseconds a new coordinator gives no process more than it sends at, so the processes that still connect again are not above the budget together. When a process has no share from a coordinator for 3 seconds, for example because the coordinator hangs, it sends at the full `mbps` of its own budget until it has a share again. The log says when a process joins, coordinates, takes over, loses the coordinator and falls back to its own budget.
+
+A socket file that a crashed process left is removed by the next process that finds nobody behind it. A file at the path that is not a socket is never removed: the budget then works alone, with a warning. The coordinator removes the socket file when it stops.
+
+The coordinator gives the socket the mode `0660`, and changes the mode of nothing else. The processes may run as different users. Give the directory of the socket a group that all of them are in, and the mode `2770`, so that each can create and remove the socket, and the socket gets that group. For example, in a `tmpfiles.d` file:
+
+```
+d /run/pasadizo-budget 2770 root pasadizo -
+```
+
+Do not use the `RuntimeDirectory=` of one systemd service for it: systemd removes the directory when that service stops. Any process that can connect to the socket can ask for any share, so give the group only to the processes of the budget.
+
+The `mbps` of the coordinator is the rate of the budget. A process that names another `mbps` uses the shares of the coordinator, with a warning. All the Hysteria2 inbounds and outbounds of a process that name the budget use one connection to the socket; a second path for the same budget in one process is ignored with a warning.
+
+It works on Linux, macOS and the other Unix systems, not on Windows. It does not share a budget between hosts.
 
 #### brutal_debug
 

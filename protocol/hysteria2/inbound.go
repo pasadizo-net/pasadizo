@@ -48,6 +48,7 @@ type Inbound struct {
 	userNameList []string
 
 	carefulResume *congestion.CarefulResumeStore
+	budgetSocket  *brutalBudgetSocket
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.Hysteria2InboundOptions) (adapter.Inbound, error) {
@@ -193,6 +194,10 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if err != nil {
 		return nil, err
 	}
+	inbound.budgetSocket, err = newBrutalBudgetSocket(options.BrutalBudget, logger)
+	if err != nil {
+		return nil, err
+	}
 	hysteriaService, err := hysteria2.NewService[int](hysteria2.ServiceOptions{
 		Context:            ctx,
 		Logger:             logger,
@@ -291,6 +296,11 @@ func (h *Inbound) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, 
 func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateStart {
 		return nil
+	}
+	// Added first, so it closes last, after the service whose senders are in
+	// the budget.
+	if err := h.budgetSocket.start(scope); err != nil {
+		return err
 	}
 	if h.carefulResume != nil {
 		// Added first, so it closes last, after the service whose

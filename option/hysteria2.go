@@ -48,11 +48,13 @@ type Hysteria2InboundOptions struct {
 // at its own rate at most, and all that name the budget together send at most
 // Mbps. The name is known in the whole process. Weight is the weight of each
 // connection in the budget, one if zero: senders that the budget holds have
-// parts of it in proportion to their weights.
+// parts of it in proportion to their weights. Socket, an absolute path, makes
+// the budgets of the processes that name the same socket one budget.
 type Hysteria2BrutalBudget struct {
 	Name   string `json:"name,omitempty"`
 	Mbps   int    `json:"mbps,omitempty"`
 	Weight uint32 `json:"weight,omitempty"`
+	Socket string `json:"socket,omitempty"`
 }
 
 // Hysteria2CarefulResumeOptions turns on Careful Resume (RFC 9959) for the
