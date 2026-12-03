@@ -90,7 +90,7 @@ func usage() {
 
 // serve accepts TLS connections, records the raw ClientHello of each, prints
 // its parsed view, and then completes the handshake and answers HTTP so that
-// a browser sees a working server. Hellos are read one connection at a time.
+// a browser sees a working server.
 func serve(args []string) error {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := flags.String("listen", "127.0.0.1:8443", "address to listen on")
@@ -126,32 +126,63 @@ func serve(args []string) error {
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{*certificate}},
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	return server.ServeTLS(&captureListener{Listener: listener, out: *out}, "", "")
+	return server.ServeTLS(newCaptureListener(listener, *out), "", "")
 }
 
+// captureListener reads the ClientHello of each accepted connection in a
+// goroutine of its own, so a client that is slow to send one does not hold up
+// the others, and hands the connection to Accept when its hello is recorded.
 type captureListener struct {
 	net.Listener
 	out   string
+	ready chan net.Conn
+	done  chan struct{}
+	err   error
 	mu    sync.Mutex
 	count int
 }
 
-func (l *captureListener) Accept() (net.Conn, error) {
+func newCaptureListener(listener net.Listener, out string) *captureListener {
+	l := &captureListener{Listener: listener, out: out, ready: make(chan net.Conn), done: make(chan struct{})}
+	go l.loop()
+	return l
+}
+
+func (l *captureListener) loop() {
+	defer close(l.done)
 	for {
 		conn, err := l.Listener.Accept()
 		if err != nil {
-			return nil, err
+			l.err = err
+			return
 		}
-		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-		records, message, err := tlshello.ReadRecords(conn)
-		_ = conn.SetReadDeadline(time.Time{})
-		if err != nil {
-			log.Warn("read hello from ", conn.RemoteAddr(), ": ", err)
-			conn.Close()
-			continue
-		}
-		l.record(conn.RemoteAddr(), records, message)
-		return &replayConn{Conn: conn, prefix: records}, nil
+		go l.capture(conn)
+	}
+}
+
+func (l *captureListener) capture(conn net.Conn) {
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	records, message, err := tlshello.ReadRecords(conn)
+	_ = conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		log.Warn("read hello from ", conn.RemoteAddr(), ": ", err)
+		conn.Close()
+		return
+	}
+	l.record(conn.RemoteAddr(), records, message)
+	select {
+	case l.ready <- &replayConn{Conn: conn, prefix: records}:
+	case <-l.done:
+		conn.Close()
+	}
+}
+
+func (l *captureListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.ready:
+		return conn, nil
+	case <-l.done:
+		return nil, l.err
 	}
 }
 
@@ -255,6 +286,9 @@ func summary(args []string) error {
 		hello, err := readHello(path)
 		if err != nil {
 			return err
+		}
+		if len(hello.Extensions) == 0 {
+			return fmt.Errorf("%s: the hello has no extensions", path)
 		}
 		add("legacy_version", hello.LegacyVersion)
 		add("session_id_length", fmt.Sprint(hello.SessionIDLength))
