@@ -33,6 +33,7 @@ type Collector struct {
 	registry       *boxMetrics.Registry
 	trafficManager *trafficcontrol.Manager
 	urlTestHistory *urltest.HistoryStorage
+	inbound        adapter.InboundManager
 	outbound       adapter.OutboundManager
 	endpoint       adapter.EndpointManager
 	sources        bool
@@ -45,6 +46,7 @@ func NewCollector(ctx context.Context) *Collector {
 		registry:       boxMetrics.FromContext(ctx),
 		trafficManager: service.PtrFromContext[trafficcontrol.Manager](ctx),
 		urlTestHistory: service.PtrFromContext[urltest.HistoryStorage](ctx),
+		inbound:        service.FromContext[adapter.InboundManager](ctx),
 		outbound:       service.FromContext[adapter.OutboundManager](ctx),
 		endpoint:       service.FromContext[adapter.EndpointManager](ctx),
 	}
@@ -58,6 +60,7 @@ type metricsSnapshot struct {
 	Download    int64
 	Memory      uint64
 	Outbounds   []outboundMetrics
+	Inbounds    []inboundMetrics
 	Groups      []groupMetrics
 	// Sources is nil unless the collector writes per-source metrics.
 	Sources []trafficcontrol.SourceStatistics
@@ -71,6 +74,13 @@ type outboundMetrics struct {
 	Delay       *adapter.URLTestHistory
 	// Transport is nil for an outbound that does not report on its
 	// transport connections.
+	Transport []adapter.TransportStats
+}
+
+// inboundMetrics holds an inbound that reports on the transport connections
+// it accepted.
+type inboundMetrics struct {
+	Tag       string
 	Transport []adapter.TransportStats
 }
 
@@ -170,11 +180,28 @@ func (c *Collector) snapshot() *metricsSnapshot {
 			Connections: statistics.Connections,
 		})
 	}
+	for _, inbound := range c.inbound.Inbounds() {
+		withStats, hasStats := inbound.(adapter.InboundWithTransportStats)
+		if !hasStats || inbound.Tag() == "" {
+			continue
+		}
+		inboundMetric := inboundMetrics{
+			Tag:       inbound.Tag(),
+			Transport: withStats.TransportStats(),
+		}
+		if inboundMetric.Transport == nil {
+			inboundMetric.Transport = []adapter.TransportStats{}
+		}
+		snapshot.Inbounds = append(snapshot.Inbounds, inboundMetric)
+	}
 	if c.sources {
 		snapshot.Sources = c.trafficManager.SourceStatistics(true)
 	}
 	sort.Slice(snapshot.Outbounds, func(i, j int) bool {
 		return snapshot.Outbounds[i].Tag < snapshot.Outbounds[j].Tag
+	})
+	sort.Slice(snapshot.Inbounds, func(i, j int) bool {
+		return snapshot.Inbounds[i].Tag < snapshot.Inbounds[j].Tag
 	})
 	sort.Slice(snapshot.Groups, func(i, j int) bool {
 		return snapshot.Groups[i].Tag < snapshot.Groups[j].Tag
@@ -217,13 +244,15 @@ func writeMetrics(writer io.Writer, snapshot *metricsSnapshot) {
 			w.sample("sing_box_outbound_delay_timestamp_seconds", []string{"outbound", outbound.Tag}, strconv.FormatFloat(float64(outbound.Delay.Time.UnixMilli())/1000, 'f', -1, 64))
 		}
 	}
-	writeTransport := func(name string, kind string, help string, value func(stats []adapter.TransportStats) string) {
-		w.header(name, kind, help)
-		for _, outbound := range snapshot.Outbounds {
-			if outbound.Transport != nil {
-				w.sample(name, []string{"outbound", outbound.Tag}, value(outbound.Transport))
-			}
+	transportCount := func(stats []adapter.TransportStats) string {
+		return strconv.Itoa(len(stats))
+	}
+	transportRTT := func(stats []adapter.TransportStats) string {
+		var highest time.Duration
+		for _, it := range stats {
+			highest = max(highest, it.SmoothedRTT)
 		}
+		return strconv.FormatFloat(float64(highest.Microseconds())/1000, 'f', -1, 64)
 	}
 	sum := func(field func(stats adapter.TransportStats) uint64) func(stats []adapter.TransportStats) string {
 		return func(stats []adapter.TransportStats) string {
@@ -234,19 +263,33 @@ func writeMetrics(writer io.Writer, snapshot *metricsSnapshot) {
 			return strconv.FormatUint(total, 10)
 		}
 	}
-	writeTransport("sing_box_outbound_transport_connections", "gauge", "Open transport connections (QUIC) of the outbound to its server.", func(stats []adapter.TransportStats) string {
-		return strconv.Itoa(len(stats))
-	})
-	writeTransport("sing_box_outbound_transport_rtt_milliseconds", "gauge", "Smoothed round trip time of the outbound's transport connections, the highest of them; 0 without a connection.", func(stats []adapter.TransportStats) string {
-		var highest time.Duration
-		for _, it := range stats {
-			highest = max(highest, it.SmoothedRTT)
+	packetsSent := sum(func(stats adapter.TransportStats) uint64 { return stats.PacketsSent })
+	packetsReceived := sum(func(stats adapter.TransportStats) uint64 { return stats.PacketsReceived })
+	packetsLost := sum(func(stats adapter.TransportStats) uint64 { return stats.PacketsLost })
+	writeOutboundTransport := func(name string, kind string, help string, value func(stats []adapter.TransportStats) string) {
+		w.header(name, kind, help)
+		for _, outbound := range snapshot.Outbounds {
+			if outbound.Transport != nil {
+				w.sample(name, []string{"outbound", outbound.Tag}, value(outbound.Transport))
+			}
 		}
-		return strconv.FormatFloat(float64(highest.Microseconds())/1000, 'f', -1, 64)
-	})
-	writeTransport("sing_box_outbound_transport_packets_sent_total", "counter", "Packets sent on the outbound's open transport connections. Starts again at zero with a new connection.", sum(func(stats adapter.TransportStats) uint64 { return stats.PacketsSent }))
-	writeTransport("sing_box_outbound_transport_packets_received_total", "counter", "Packets received on the outbound's open transport connections. Starts again at zero with a new connection.", sum(func(stats adapter.TransportStats) uint64 { return stats.PacketsReceived }))
-	writeTransport("sing_box_outbound_transport_packets_lost_total", "counter", "Packets declared lost on the outbound's open transport connections. Starts again at zero with a new connection.", sum(func(stats adapter.TransportStats) uint64 { return stats.PacketsLost }))
+	}
+	writeOutboundTransport("sing_box_outbound_transport_connections", "gauge", "Open transport connections (QUIC) of the outbound to its server.", transportCount)
+	writeOutboundTransport("sing_box_outbound_transport_rtt_milliseconds", "gauge", "Smoothed round trip time of the outbound's transport connections, the highest of them; 0 without a connection.", transportRTT)
+	writeOutboundTransport("sing_box_outbound_transport_packets_sent_total", "counter", "Packets sent on the outbound's open transport connections. Starts again at zero with a new connection.", packetsSent)
+	writeOutboundTransport("sing_box_outbound_transport_packets_received_total", "counter", "Packets received on the outbound's open transport connections. Starts again at zero with a new connection.", packetsReceived)
+	writeOutboundTransport("sing_box_outbound_transport_packets_lost_total", "counter", "Packets declared lost on the outbound's open transport connections. Starts again at zero with a new connection.", packetsLost)
+	writeInboundTransport := func(name string, kind string, help string, value func(stats []adapter.TransportStats) string) {
+		w.header(name, kind, help)
+		for _, inbound := range snapshot.Inbounds {
+			w.sample(name, []string{"inbound", inbound.Tag}, value(inbound.Transport))
+		}
+	}
+	writeInboundTransport("sing_box_inbound_transport_connections", "gauge", "Open transport connections (QUIC) that the inbound accepted from its clients.", transportCount)
+	writeInboundTransport("sing_box_inbound_transport_rtt_milliseconds", "gauge", "Smoothed round trip time of the inbound's transport connections, the highest of them; 0 without a connection.", transportRTT)
+	writeInboundTransport("sing_box_inbound_transport_packets_sent_total", "counter", "Packets sent on the inbound's open transport connections. Starts again at zero with a new connection, and falls when one of them closes.", packetsSent)
+	writeInboundTransport("sing_box_inbound_transport_packets_received_total", "counter", "Packets received on the inbound's open transport connections. Starts again at zero with a new connection, and falls when one of them closes.", packetsReceived)
+	writeInboundTransport("sing_box_inbound_transport_packets_lost_total", "counter", "Packets declared lost on the inbound's open transport connections. Starts again at zero with a new connection, and falls when one of them closes.", packetsLost)
 	w.header("sing_box_group_selected", "gauge", "Whether the member is the selected outbound of the group (1) or not (0).")
 	for _, group := range snapshot.Groups {
 		for _, member := range group.All {

@@ -24,6 +24,8 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
+var _ adapter.InboundWithTransportStats = (*Inbound)(nil)
+
 func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.TUICInboundOptions](registry, C.TypeTUIC, NewInbound)
 }
@@ -175,4 +177,22 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	}
 	scope.Add(h.server.Close)
 	return nil
+}
+
+// TransportStats returns the statistics of each QUIC connection that the
+// inbound accepted and that is open.
+func (h *Inbound) TransportStats() []adapter.TransportStats {
+	connectionStats := h.server.ConnectionStats()
+	stats := make([]adapter.TransportStats, 0, len(connectionStats))
+	for _, it := range connectionStats {
+		stats = append(stats, adapter.TransportStats{
+			PacketsSent:     it.PacketsSent,
+			PacketsReceived: it.PacketsReceived,
+			PacketsLost:     it.PacketsLost,
+			BytesSent:       it.BytesSent,
+			BytesReceived:   it.BytesReceived,
+			SmoothedRTT:     it.SmoothedRTT,
+		})
+	}
+	return stats
 }

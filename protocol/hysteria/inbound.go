@@ -19,6 +19,8 @@ import (
 	N "github.com/sagernet/sing/common/network"
 )
 
+var _ adapter.InboundWithTransportStats = (*Inbound)(nil)
+
 func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.HysteriaInboundOptions](registry, C.TypeHysteria, NewInbound)
 }
@@ -169,4 +171,22 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	}
 	scope.Add(h.service.Close)
 	return nil
+}
+
+// TransportStats returns the statistics of each QUIC connection that the
+// inbound accepted and that is open.
+func (h *Inbound) TransportStats() []adapter.TransportStats {
+	connectionStats := h.service.ConnectionStats()
+	stats := make([]adapter.TransportStats, 0, len(connectionStats))
+	for _, it := range connectionStats {
+		stats = append(stats, adapter.TransportStats{
+			PacketsSent:     it.PacketsSent,
+			PacketsReceived: it.PacketsReceived,
+			PacketsLost:     it.PacketsLost,
+			BytesSent:       it.BytesSent,
+			BytesReceived:   it.BytesReceived,
+			SmoothedRTT:     it.SmoothedRTT,
+		})
+	}
+	return stats
 }

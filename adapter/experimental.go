@@ -187,8 +187,9 @@ type RaceOutboundGroup interface {
 	RaceDial(ctx context.Context, destination M.Socksaddr, dial func(ctx context.Context, member Outbound) (net.Conn, error)) (net.Conn, Outbound, error)
 }
 
-// TransportStats are the counters of one transport connection that an
-// outbound keeps open to its server, for example a QUIC connection.
+// TransportStats are the counters of one transport connection, for example a
+// QUIC connection, that an outbound keeps open to its server or that an
+// inbound accepted from a client.
 type TransportStats struct {
 	PacketsSent     uint64
 	PacketsReceived uint64
@@ -204,6 +205,13 @@ type TransportStats struct {
 // go out and none come back.
 type OutboundWithTransportStats interface {
 	Outbound
+	TransportStats() []TransportStats
+}
+
+// InboundWithTransportStats is an inbound that accepts the streams of its
+// clients in transport connections and reports on each one that is open.
+type InboundWithTransportStats interface {
+	Inbound
 	TransportStats() []TransportStats
 }
 

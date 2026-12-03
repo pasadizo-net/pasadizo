@@ -63,6 +63,21 @@ func TestWriteMetrics(t *testing.T) {
 				Connections: 1,
 			},
 		},
+		Inbounds: []inboundMetrics{
+			{
+				Tag: "hy2-in",
+				// two clients, each on one QUIC connection
+				Transport: []adapter.TransportStats{
+					{PacketsSent: 900, PacketsReceived: 300, PacketsLost: 45, SmoothedRTT: 95 * time.Millisecond},
+					{PacketsSent: 100, PacketsReceived: 50, PacketsLost: 5, SmoothedRTT: 120250 * time.Microsecond},
+				},
+			},
+			{
+				// no client connected
+				Tag:       "tuic-in",
+				Transport: []adapter.TransportStats{},
+			},
+		},
 		Groups: []groupMetrics{
 			{
 				Tag:      "proxy",
@@ -116,6 +131,26 @@ sing_box_outbound_transport_packets_received_total{outbound="hy2-1"} 100
 # HELP sing_box_outbound_transport_packets_lost_total Packets declared lost on the outbound's open transport connections. Starts again at zero with a new connection.
 # TYPE sing_box_outbound_transport_packets_lost_total counter
 sing_box_outbound_transport_packets_lost_total{outbound="hy2-1"} 4
+# HELP sing_box_inbound_transport_connections Open transport connections (QUIC) that the inbound accepted from its clients.
+# TYPE sing_box_inbound_transport_connections gauge
+sing_box_inbound_transport_connections{inbound="hy2-in"} 2
+sing_box_inbound_transport_connections{inbound="tuic-in"} 0
+# HELP sing_box_inbound_transport_rtt_milliseconds Smoothed round trip time of the inbound's transport connections, the highest of them; 0 without a connection.
+# TYPE sing_box_inbound_transport_rtt_milliseconds gauge
+sing_box_inbound_transport_rtt_milliseconds{inbound="hy2-in"} 120.25
+sing_box_inbound_transport_rtt_milliseconds{inbound="tuic-in"} 0
+# HELP sing_box_inbound_transport_packets_sent_total Packets sent on the inbound's open transport connections. Starts again at zero with a new connection, and falls when one of them closes.
+# TYPE sing_box_inbound_transport_packets_sent_total counter
+sing_box_inbound_transport_packets_sent_total{inbound="hy2-in"} 1000
+sing_box_inbound_transport_packets_sent_total{inbound="tuic-in"} 0
+# HELP sing_box_inbound_transport_packets_received_total Packets received on the inbound's open transport connections. Starts again at zero with a new connection, and falls when one of them closes.
+# TYPE sing_box_inbound_transport_packets_received_total counter
+sing_box_inbound_transport_packets_received_total{inbound="hy2-in"} 350
+sing_box_inbound_transport_packets_received_total{inbound="tuic-in"} 0
+# HELP sing_box_inbound_transport_packets_lost_total Packets declared lost on the inbound's open transport connections. Starts again at zero with a new connection, and falls when one of them closes.
+# TYPE sing_box_inbound_transport_packets_lost_total counter
+sing_box_inbound_transport_packets_lost_total{inbound="hy2-in"} 50
+sing_box_inbound_transport_packets_lost_total{inbound="tuic-in"} 0
 # HELP sing_box_group_selected Whether the member is the selected outbound of the group (1) or not (0).
 # TYPE sing_box_group_selected gauge
 sing_box_group_selected{group="proxy",outbound="hy2-1"} 1

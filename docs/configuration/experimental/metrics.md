@@ -70,6 +70,11 @@ The response is in the Prometheus text format, version 0.0.4. The Clash API's `G
 | `sing_box_outbound_transport_packets_sent_total` | counter | `outbound`     | Packets sent on the open connections. Starts again at zero with a new connection |
 | `sing_box_outbound_transport_packets_received_total` | counter | `outbound` | Packets received on the open connections                             |
 | `sing_box_outbound_transport_packets_lost_total` | counter | `outbound`     | Packets declared lost on the open connections. `rate()` of it over `rate()` of the sent packets is the loss of the path to the server |
+| `sing_box_inbound_transport_connections`    | gauge   | `inbound`           | Open transport connections (QUIC) that the inbound accepted from its clients. This and the next four exist for Hysteria2, Hysteria and TUIC inbounds |
+| `sing_box_inbound_transport_rtt_milliseconds` | gauge | `inbound`           | Smoothed round trip time of those connections, the highest of them; 0 without a connection |
+| `sing_box_inbound_transport_packets_sent_total` | counter | `inbound`       | Packets sent on the open connections. Starts again at zero with a new connection, and falls when one of them closes |
+| `sing_box_inbound_transport_packets_received_total` | counter | `inbound`   | Packets received on the open connections                             |
+| `sing_box_inbound_transport_packets_lost_total` | counter | `inbound`       | Packets declared lost on the open connections. `rate()` of it over `rate()` of the sent packets is the loss of the paths to the clients, in the direction the inbound sends |
 | `sing_box_group_selected`                   | gauge   | `group`, `outbound` | `1` for the selected member of an outbound group, `0` for the others |
 | `sing_box_inbound_connections_total`        | counter | `inbound`, `network` | Connections accepted per inbound; `network` is `tcp` or `udp`       |
 | `sing_box_inbound_errors_total`             | counter | `inbound`           | Inbound connections that failed to route or to dial their outbound   |
@@ -87,9 +92,11 @@ A dial is counted on every outbound that opens one: the outbound that handles a 
 
 The dial duration buckets are `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10` and `30` seconds.
 
+The transport counters are sums over the connections that are open at the scrape. An inbound has one connection per client, so the sum falls each time a client disconnects, and Prometheus takes each fall for a counter reset: `rate()` shows a spike when a client with a long connection leaves. An inbound also counts a connection that never authenticated, for example a probe that a Hysteria2 inbound answered with its masquerade.
+
 `sing_box_inbound_errors_total` does not count connections that a client closed or canceled, nor connections that a `reject` rule refused.
 
-Counters start when the process starts and only increase; `process_start_time_seconds` tells a restart apart from a reset.
+Counters other than the transport counters start when the process starts and only increase; `process_start_time_seconds` tells a restart apart from a reset.
 
 ### Example
 
