@@ -210,7 +210,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	}
 
 	if !verifier.verified {
-		go realityClientFallback(e.ctx, e.HandshakeTimeout(), uConn, e.uClient.ServerName(), e.uClient.fingerprint.browser)
+		go realityClientFallback(e.ctx, e.HandshakeTimeout(), uConn, e.uClient.ServerName(), e.uClient.fingerprint.userAgent)
 		return nil, errRealityVerificationFailed
 	}
 
@@ -218,7 +218,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	return &realityClientConnWrapper{uConn}, nil
 }
 
-func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net.Conn, serverName string, browser string) {
+func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net.Conn, serverName string, userAgent string) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -243,7 +243,7 @@ func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net
 	if err != nil {
 		return
 	}
-	request.Header.Set("User-Agent", browser)
+	request.Header.Set("User-Agent", userAgent)
 	request.AddCookie(&http.Cookie{Name: "padding", Value: strings.Repeat("0", mRand.Intn(32)+30)})
 	response, err := transport.RoundTrip(request)
 	if err != nil {

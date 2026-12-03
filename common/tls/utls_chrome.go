@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net"
+	"strings"
 
 	utls "github.com/metacubex/utls"
 )
@@ -19,13 +20,26 @@ type uTLSFingerprint struct {
 	// called for every connection, because the GREASE values and the order of
 	// the extensions it chooses must differ between connections.
 	spec func() *utls.ClientHelloSpec
-	// browser names the browser to a server that the REALITY client falls
-	// back to. It is the Client field of a uTLS preset.
-	browser string
+	// userAgent is the User-Agent of the request that the REALITY client
+	// sends when it falls back to the real server.
+	userAgent string
 }
 
+// chromeUserAgent is the User-Agent of a Chrome of the given major version on
+// Windows, the most common platform. Chrome reduces the version in it to the
+// major one, and its ClientHello does not depend on the platform.
+func chromeUserAgent(major string) string {
+	return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + major + ".0.0.0 Safari/537.36"
+}
+
+// presetFingerprint is a uTLS preset. Its User-Agent is the preset's client
+// name, as upstream sends it, but for Chrome.
 func presetFingerprint(id utls.ClientHelloID) uTLSFingerprint {
-	return uTLSFingerprint{id: id, browser: id.Client}
+	userAgent := id.Client
+	if id.Client == utls.HelloChrome_133.Client && id.Version != "" && strings.Trim(id.Version, "0123456789") == "" {
+		userAgent = chromeUserAgent(id.Version)
+	}
+	return uTLSFingerprint{id: id, userAgent: userAgent}
 }
 
 // newUConn returns a uTLS client that sends the fingerprint's ClientHello.
@@ -44,9 +58,9 @@ func (f uTLSFingerprint) newUConn(conn net.Conn, config *utls.Config) (*utls.UCo
 var (
 	fingerprintChrome133 = presetFingerprint(utls.HelloChrome_133)
 	fingerprintChrome158 = uTLSFingerprint{
-		id:      utls.ClientHelloID{Client: utls.HelloCustom.Client, Version: "158"},
-		spec:    chrome158Spec,
-		browser: utls.HelloChrome_133.Client,
+		id:        utls.ClientHelloID{Client: utls.HelloCustom.Client, Version: "158"},
+		spec:      chrome158Spec,
+		userAgent: chromeUserAgent("158"),
 	}
 	// fingerprintChrome is what "chrome" and an empty fingerprint mean.
 	fingerprintChrome = fingerprintChrome158

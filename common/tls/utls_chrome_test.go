@@ -94,12 +94,13 @@ func TestUTLSChromeIsChrome158(t *testing.T) {
 		fingerprint, err := uTLSClientFingerprint(name)
 		require.NoError(t, err)
 		require.Equal(t, "158", fingerprint.id.Version, name)
-		require.Equal(t, "Chrome", fingerprint.browser, name)
+		require.Equal(t, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36", fingerprint.userAgent, name)
 	}
 	fingerprint, err := uTLSClientFingerprint("chrome_133")
 	require.NoError(t, err)
 	require.Equal(t, utls.HelloChrome_133, fingerprint.id)
 	require.Nil(t, fingerprint.spec)
+	require.Contains(t, fingerprint.userAgent, " Chrome/133.0.0.0 ")
 }
 
 func TestUTLSChrome158MatchesCapture(t *testing.T) {
