@@ -1,6 +1,10 @@
 package option
 
-import "github.com/sagernet/sing/common/json/badoption"
+import (
+	"net/netip"
+
+	"github.com/sagernet/sing/common/json/badoption"
+)
 
 type RouteOptions struct {
 	GeoIP                      *GeoIPOptions                     `json:"geoip,omitempty" schema:"omit"`
@@ -21,6 +25,14 @@ type RouteOptions struct {
 	DefaultFallbackNetworkType badoption.Listable[InterfaceType] `json:"default_fallback_network_type,omitempty"`
 	DefaultFallbackDelay       badoption.Duration                `json:"default_fallback_delay,omitempty"`
 	DefaultHTTPClient          string                            `json:"default_http_client,omitempty"`
+	EgressGuard                *EgressGuardOptions               `json:"egress_guard,omitempty"`
+}
+
+// EgressGuardOptions lists the destinations that direct outbounds may reach.
+// Private, loopback, link-local and multicast addresses are always allowed.
+type EgressGuardOptions struct {
+	RuleSet badoption.Listable[string]       `json:"rule_set,omitempty" reference:"rule_set"`
+	IPCIDR  badoption.Listable[netip.Prefix] `json:"ip_cidr,omitempty"`
 }
 
 type GeoIPOptions struct {

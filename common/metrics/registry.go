@@ -30,9 +30,11 @@ var dialBucketBounds = func() (bounds [len(DialDurationBuckets)]time.Duration) {
 }()
 
 type Registry struct {
-	inbounds  sync.Map // inboundKey -> *atomic.Uint64
-	errors    sync.Map // string -> *atomic.Uint64
-	outbounds sync.Map // string -> *dialStatistics
+	inbounds     sync.Map // inboundKey -> *atomic.Uint64
+	errors       sync.Map // string -> *atomic.Uint64
+	outbounds    sync.Map // string -> *dialStatistics
+	egress       sync.Map // egressKey -> *atomic.Uint64
+	egressRecent sync.Map // egressRecentKey -> *egressRecent
 }
 
 type inboundKey struct {
@@ -167,6 +169,8 @@ type Snapshot struct {
 	Inbounds      []InboundSnapshot
 	InboundErrors []InboundErrorSnapshot
 	Dials         []DialSnapshot
+	Egress        []EgressSnapshot
+	EgressRecent  []EgressRecentSnapshot
 }
 
 // Snapshot returns the counters sorted by label.
@@ -223,5 +227,6 @@ func (r *Registry) Snapshot() Snapshot {
 	sort.Slice(snapshot.Dials, func(i, j int) bool {
 		return snapshot.Dials[i].Outbound < snapshot.Dials[j].Outbound
 	})
+	snapshot.Egress, snapshot.EgressRecent = r.egressSnapshot(time.Now())
 	return snapshot
 }

@@ -62,10 +62,15 @@ func NewWithOptions(options Options) (N.Dialer, error) {
 		detourDialer.metrics = metrics.FromContext(options.Context)
 		dialer = detourDialer
 	} else {
-		dialer, err = NewDefault(options.Context, dialOptions)
+		var defaultDialer *DefaultDialer
+		defaultDialer, err = NewDefault(options.Context, dialOptions)
 		if err != nil {
 			return nil, err
 		}
+		if options.DirectOutbound {
+			defaultDialer.egressGuard = service.FromContext[adapter.EgressGuard](options.Context)
+		}
+		dialer = defaultDialer
 	}
 	if options.RemoteIsDomain && (!hasDetour || options.ResolverOnDetour || dialOptions.DomainResolver != nil && dialOptions.DomainResolver.Server != "") {
 		var (

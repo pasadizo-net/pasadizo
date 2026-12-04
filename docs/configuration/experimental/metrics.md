@@ -86,6 +86,8 @@ The response is in the Prometheus text format, version 0.0.4. The Clash API's `G
 | `sing_box_outbound_dials_total`             | counter | `outbound`          | Dials through the outbound                                           |
 | `sing_box_outbound_dial_errors_total`       | counter | `outbound`          | Failed dials through the outbound                                    |
 | `sing_box_outbound_dial_duration_seconds`   | histogram | `outbound`        | Duration of dials through the outbound, failed ones included         |
+| `sing_box_egress_guard_blocked_total`      | counter | `outbound`, `network`, `port` | Direct connections that [`route.egress_guard`](/configuration/route/#egress_guard) refused |
+| `sing_box_egress_guard_recent`             | gauge   | `outbound`, `network`, `address`, `port`, `domain`, `url` | Refusals per destination, while the last one is less than 10 minutes old |
 | `sing_box_source_connections`               | gauge   | `source`, `inbound` | Number of open connections per source address; only with `sources`  |
 | `sing_box_source_upload_bytes_total`        | counter | `source`, `inbound` | Bytes sent per source address; only with `sources`                   |
 | `sing_box_source_download_bytes_total`      | counter | `source`, `inbound` | Bytes received per source address; only with `sources`               |
@@ -100,6 +102,8 @@ The dial duration buckets are `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2.5`, `5`, `10
 The transport counters are sums over the connections that are open at the scrape. An inbound has one connection per client, so the sum falls each time a client disconnects, and Prometheus takes each fall for a counter reset: `rate()` shows a spike when a client with a long connection leaves. An inbound also counts a connection that never authenticated, for example a probe that a Hysteria2 inbound answered with its masquerade.
 
 The Brutal budgets are known in the whole process, so the metrics show every budget of the process, those of inbounds and of outbounds. A budget appears with its first sender, that is when the first connection that names it opens, and not when the configuration is read. It stays after its last sender left, with 0 senders, a rate and a share of 0, and its sent bytes; the counter does not fall when a sender leaves, and goes on after a reload. The demand and the share change every 100 milliseconds, so a scrape shows one moment of them; `rate()` of the sent bytes is the rate the senders really sent.
+
+The egress guard metrics appear with the first refusal. A destination stays in `sing_box_egress_guard_recent` until 10 minutes after its last refusal, so an alert can name it in its labels; the counter keeps the total.
 
 `sing_box_inbound_errors_total` does not count connections that a client closed or canceled, nor connections that a `reject` rule refused.
 
@@ -148,4 +152,9 @@ groups:
         for: 10m
       - alert: PasadizoRestarted
         expr: changes(process_start_time_seconds[15m]) > 0
+      # A direct connection went to an address outside route.egress_guard.
+      - alert: PasadizoEgressRefused
+        expr: increase(sing_box_egress_guard_recent[5m]) > 0 or (sing_box_egress_guard_recent unless sing_box_egress_guard_recent offset 5m)
+        annotations:
+          summary: "{{ $labels.outbound }} refused {{ $labels.url }} ({{ $labels.address }})"
 ```

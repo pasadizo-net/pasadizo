@@ -346,6 +346,21 @@ func writeMetrics(writer io.Writer, snapshot *metricsSnapshot) {
 		w.sample("sing_box_outbound_dial_duration_seconds_sum", []string{"outbound", dial.Outbound}, strconv.FormatFloat(dial.Sum, 'f', -1, 64))
 		w.sample("sing_box_outbound_dial_duration_seconds_count", []string{"outbound", dial.Outbound}, count)
 	}
+	if len(counters.Egress) > 0 {
+		w.header("sing_box_egress_guard_blocked_total", "counter", "Direct connections that route.egress_guard refused, per outbound, network and port.")
+	}
+	for _, egress := range counters.Egress {
+		w.sample("sing_box_egress_guard_blocked_total", []string{"outbound", egress.Outbound, "network", egress.Network, "port", strconv.Itoa(int(egress.Port))}, strconv.FormatUint(egress.Blocked, 10))
+	}
+	if len(counters.EgressRecent) > 0 {
+		w.header("sing_box_egress_guard_recent", "gauge", "Refusals of route.egress_guard per destination, while the last one is less than 10 minutes old.")
+	}
+	for _, recent := range counters.EgressRecent {
+		w.sample("sing_box_egress_guard_recent", []string{
+			"outbound", recent.Outbound, "network", recent.Network, "address", recent.Address.String(),
+			"port", strconv.Itoa(int(recent.Port)), "domain", recent.Domain, "url", recent.URL,
+		}, strconv.FormatUint(recent.Blocked, 10))
+	}
 	w.header("process_start_time_seconds", "gauge", "Start time of the process since unix epoch in seconds.")
 	w.sample("process_start_time_seconds", nil, strconv.FormatFloat(float64(snapshot.StartTime.UnixMilli())/1000, 'f', -1, 64))
 }

@@ -53,6 +53,8 @@ type Outbound struct {
 	isEmpty        bool
 	myAddresses    common.TypedValue[[]netip.Prefix]
 	icmpPort       *ping.Port
+	// egressGuard checks ICMP flows, which do not go through the dialer.
+	egressGuard adapter.EgressGuard
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.DirectOutboundOptions) (adapter.Outbound, error) {
@@ -70,10 +72,11 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, err
 	}
 	outbound := &Outbound{
-		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeDirect, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
-		ctx:     ctx,
-		logger:  logger,
-		network: service.FromContext[adapter.NetworkManager](ctx),
+		Adapter:     outbound.NewAdapterWithDialerOptions(C.TypeDirect, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
+		ctx:         ctx,
+		logger:      logger,
+		network:     service.FromContext[adapter.NetworkManager](ctx),
+		egressGuard: service.FromContext[adapter.EgressGuard](ctx),
 		//nolint:staticcheck
 		domainStrategy: C.DomainStrategy(options.DomainStrategy),
 		dialer:         outboundDialer.(parallelResolveDialer),
@@ -214,6 +217,12 @@ func (h *Outbound) PreMatchFlow(network string, destination netip.Addr) adapter.
 		if h.isMyLoopbackAddress(destination) {
 			h.logger.Error("reject ", network, " connection to ", destination, ": loopback connection to TUN range")
 			return adapter.PreMatchReject
+		}
+		if h.egressGuard != nil {
+			ctx := adapter.WithContext(h.ctx, &adapter.InboundContext{Outbound: h.Tag()})
+			if h.egressGuard.Check(ctx, network, netip.AddrPortFrom(destination, 0)) != nil {
+				return adapter.PreMatchReject
+			}
 		}
 		return adapter.PreMatchFlow
 	}

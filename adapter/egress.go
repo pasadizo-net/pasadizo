@@ -1,0 +1,21 @@
+package adapter
+
+import (
+	"context"
+	"net/netip"
+)
+
+// EgressGuard decides which addresses a direct outbound may reach, from
+// route.egress_guard. Connections through a direct outbound leave without a
+// tunnel, so a wrong route there sends traffic in the clear; the guard refuses
+// those connections instead and reports them.
+type EgressGuard interface {
+	// Allowed reports whether a direct connection may reach the address. It
+	// neither logs nor counts.
+	Allowed(address netip.Addr) bool
+	// Check returns nil when a direct connection to the destination is
+	// allowed. Otherwise it logs and counts the attempt and returns the error
+	// that fails the connection. The connection's metadata in ctx names the
+	// outbound and the domain in the log and the metrics.
+	Check(ctx context.Context, network string, destination netip.AddrPort) error
+}

@@ -56,6 +56,9 @@ type DefaultDialer struct {
 	fallbackNetworkType    []C.InterfaceType
 	networkFallbackDelay   time.Duration
 	networkLastFallback    common.TypedValue[time.Time]
+	// egressGuard is set only on the dialer of a direct outbound
+	// (route.egress_guard); nil allows every address.
+	egressGuard adapter.EgressGuard
 }
 
 func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDialer, error) {
@@ -293,6 +296,11 @@ func (d *DefaultDialer) DialContext(ctx context.Context, network string, address
 	} else if address.IsDomain() {
 		return nil, E.New("domain not resolved")
 	}
+	if d.egressGuard != nil {
+		if err := d.egressGuard.Check(ctx, network, address.AddrPort()); err != nil {
+			return nil, err
+		}
+	}
 	if d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
 		if d.netns == "" && address.Addr.Zone() == "" && isLinkScoped(address.Addr) {
 			if d.bindInterface != "" {
@@ -335,6 +343,15 @@ func isLinkScoped(addr netip.Addr) bool {
 func (d *DefaultDialer) DialParallelNetwork(ctx context.Context, network string, destination M.Socksaddr, destinationAddresses []netip.Addr, strategy *C.NetworkStrategy, fallbackDelay time.Duration) (net.Conn, error) {
 	if len(destinationAddresses) == 0 {
 		destinationAddresses = []netip.Addr{destination.Addr}
+	}
+	if d.egressGuard != nil {
+		// Drop the refused addresses here, so that a refused connection is
+		// logged and counted once, not once per address.
+		var err error
+		destinationAddresses, err = d.allowedAddresses(ctx, network, destination.Port, destinationAddresses)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if d.networkStrategy == nil || !d.canUseNetworkStrategy.Load() {
 		strategy = nil
@@ -427,6 +444,13 @@ func (d *DefaultDialer) ListenSerialNetworkPacket(ctx context.Context, destinati
 	if len(destinationAddresses) == 0 {
 		destinationAddresses = []netip.Addr{destination.Addr}
 	}
+	if d.egressGuard != nil {
+		var err error
+		destinationAddresses, err = d.allowedAddresses(ctx, N.NetworkUDP, destination.Port, destinationAddresses)
+		if err != nil {
+			return nil, netip.Addr{}, err
+		}
+	}
 	var errors []error
 	for _, address := range destinationAddresses {
 		packetConn, err := d.listenSerialInterfacePacket(ctx, M.SocksaddrFrom(address, destination.Port), strategy)
@@ -517,6 +541,15 @@ func (d *DefaultDialer) trackConn(ctx context.Context, destination M.Socksaddr, 
 func (d *DefaultDialer) trackPacketConn(ctx context.Context, destination M.Socksaddr, conn net.PacketConn, err error) (net.PacketConn, error) {
 	if err != nil {
 		return conn, err
+	}
+	if d.egressGuard != nil {
+		if destination.IsIP() {
+			if err = d.egressGuard.Check(ctx, N.NetworkUDP, destination.AddrPort()); err != nil {
+				conn.Close()
+				return nil, err
+			}
+		}
+		conn = newEgressPacketConn(ctx, conn, d.egressGuard)
 	}
 	if d.connectionManager != nil {
 		conn = d.connectionManager.TrackPacketConn(conn)
