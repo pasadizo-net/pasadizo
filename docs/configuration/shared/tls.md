@@ -555,6 +555,16 @@ When object, an inline certificate provider. See [Certificate Provider](/configu
 
     For TLS fingerprint resistance, use [NaiveProxy](/configuration/inbound/naive/) instead.
 
+!!! question "Pasadizo only"
+
+    `chrome` (and an empty fingerprint) is the ClientHello of Chrome 158. It was captured from Google Chrome 158.0.8127.107 on Linux on 2026-12-03. uTLS's newest Chrome preset is Chrome 133, from early 2025, and it is still selectable as `chrome_133`. `chrome_158` names the new profile explicitly.
+
+    Chrome 158 sends two things that Chrome 133 does not. Its `signature_algorithms` list starts with a GREASE value and then the three ML-DSA schemes. It also sends the `trust_anchors` extension (`0xca34`), with the IDs of the roots in Chrome's root store. A server that has an ML-DSA certificate sends it to this profile, and Pasadizo verifies it in TLS 1.3 with its own copy of uTLS, [pasadizo-net/utls](https://github.com/pasadizo-net/utls). Everything else is the same: the cipher suites, the `X25519MLKEM768` and `X25519` key shares, ALPS, Brotli certificate compression, GREASE ECH, and the shuffled extension order.
+
+    Pasadizo builds this profile itself, because no uTLS release has it. When a new Chrome changes its ClientHello, the profile must be refreshed. `cmd/internal/clienthello` captures a real Chrome and compares it with Pasadizo. Its header shows how to run it.
+
+    An upstream sing-box does not know `chrome_158` and `chrome_133`. Its `chrome` is Chrome 133.
+
 uTLS is a fork of "crypto/tls", which provides ClientHello fingerprinting resistance.
 
 Available fingerprint values:
@@ -570,6 +580,8 @@ Available fingerprint values:
     :material-close: chrome_pq_psk
 
 * chrome
+* chrome_158 (Pasadizo only)
+* chrome_133 (Pasadizo only)
 * firefox
 * edge
 * safari

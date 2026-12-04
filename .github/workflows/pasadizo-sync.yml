@@ -91,6 +91,8 @@ jobs:
           set -o pipefail
           # an upstream sync moves the sing-quic pin; the replace must follow it
           .github/pasadizo/check-sing-quic.sh 2>&1 | tee test.log
+          # and the utls pin
+          .github/pasadizo/check-fork.sh github.com/metacubex/utls pasadizo-net/utls metacubex/utls 2>&1 | tee -a test.log
           tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
           for arch in amd64 arm64; do
             GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -trimpath -tags "$tags" \

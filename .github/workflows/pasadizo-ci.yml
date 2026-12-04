@@ -27,6 +27,8 @@ jobs:
           git diff --exit-code
       - name: The replaced sing-quic contains the commit sing-box pins
         run: .github/pasadizo/check-sing-quic.sh
+      - name: The replaced utls contains the version sing-box pins
+        run: .github/pasadizo/check-fork.sh github.com/metacubex/utls pasadizo-net/utls metacubex/utls
       - name: Build (linux amd64 and arm64, release tags)
         run: |
           for arch in amd64 arm64; do
@@ -43,7 +45,7 @@ jobs:
             -o /dev/null ./cmd/pasadizo
       - name: Vet and test the packages Pasadizo changes
         run: |
-          pkgs=(. ./adapter/... ./common/concealedauth/... ./common/fairshare/... ./common/tls/ ./common/trafficcontrol/... ./constant/...
+          pkgs=(. ./adapter/... ./common/concealedauth/... ./common/fairshare/... ./cmd/internal/clienthello/ ./common/tls/ ./common/tlshello/... ./common/trafficcontrol/... ./constant/...
             ./experimental/clashapi/... ./experimental/groupwebhook/... ./experimental/metrics/... ./include/... ./option/...
             ./protocol/gost/... ./protocol/group/... ./protocol/http/... ./protocol/hysteria/... ./protocol/hysteria2/... ./protocol/masque/... ./protocol/tuic/... ./route/...
             ./transport/http/... ./transport/masque/... ./transport/v2ray/... ./transport/v2rayxhttp/...)

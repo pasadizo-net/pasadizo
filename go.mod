@@ -227,3 +227,5 @@ require (
 replace github.com/sagernet/quic-go => github.com/pasadizo-net/quic-go v0.0.0-20261203012519-62ff5e2e1b18
 
 replace github.com/sagernet/sing-quic => github.com/pasadizo-net/sing-quic v0.0.0-20261203234427-5ae6f08e70b5
+
+replace github.com/metacubex/utls => github.com/pasadizo-net/utls v0.0.0-20261203231444-cea355afa5d1

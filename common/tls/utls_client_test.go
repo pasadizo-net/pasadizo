@@ -22,7 +22,7 @@ func newUTLSClientConfigForGateTest(fragment, recordFragment bool) *UTLSClientCo
 	return &UTLSClientConfig{
 		ctx:            context.Background(),
 		config:         &utls.Config{ServerName: "example.com", InsecureSkipVerify: true},
-		id:             utls.HelloChrome_Auto,
+		fingerprint:    fingerprintChrome,
 		fragment:       fragment,
 		recordFragment: recordFragment,
 	}

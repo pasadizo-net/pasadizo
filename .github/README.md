@@ -54,6 +54,7 @@ Pasadizo ("secret passage" in Spanish) is a proxy platform derived from [sing-bo
 | Sources that need no password on the HTTP inbound | `auth_exempt_source_ip_cidr` | [docs/configuration/inbound/http.md](../docs/configuration/inbound/http.md#auth_exempt_source_ip_cidr) |
 | The timeout of one URL test of a `urltest` group | `"timeout"` on a `urltest` outbound | [docs/configuration/outbound/urltest.md](../docs/configuration/outbound/urltest.md#timeout) |
 | `xhttp` V2Ray transport: the `packet-up` mode of Xray-core's XHTTP, client and server, for VLESS, Trojan and VMess through a CDN that buffers request bodies (one streaming GET response down, numbered POST requests up) | `"transport": {"type": "xhttp"}` | [docs/configuration/shared/v2ray-transport.md](../docs/configuration/shared/v2ray-transport.md#xhttp) |
+| The uTLS `chrome` fingerprint is the ClientHello of the current Chrome (158, captured from a real Chrome), not uTLS's Chrome 133 preset, which stays selectable as `chrome_133`. `cmd/internal/clienthello` captures a real Chrome and compares it with Pasadizo, for the next refresh | `"utls": {"enabled": true, "fingerprint": "chrome"}`, `"chrome_158"`, `"chrome_133"` | [docs/configuration/shared/tls.md](../docs/configuration/shared/tls.md#utls) |
 | Cloudflare WARP mode for the MASQUE client (incomplete: the QUIC library still refuses the extended CONNECT) | `masque-client` endpoint | [docs/configuration/endpoint/masque-client.md](../docs/configuration/endpoint/masque-client.md) |
 
 Each feature is one commit on top of upstream, so it can be read, reverted or offered upstream on its own.
@@ -82,6 +83,7 @@ What only Pasadizo reads. Upstream decodes a configuration strictly, so each of 
 - The V2Ray transport type `xhttp`.
 - `experimental.metrics` and `experimental.group_webhook`.
 - `careful_resume`, `brutal_policing_aware`, `brutal_budget`, `bbr_policer_detection` and `connections` on `hysteria2`; `timeout` on `urltest`; `fair_share` in a route action; `auth_exempt_source_ip_cidr` and `concealed_auth` on `http`; `concealed_auth`, `address` and `warp` on the MASQUE endpoints.
+- The uTLS fingerprints `chrome_158` and `chrome_133`. Upstream refuses them (`unknown uTLS fingerprint`); use `chrome`, which upstream reads as Chrome 133.
 - ECH in the PEM format of RFC 9934. Upstream reads only `ECH CONFIGS` and `ECH KEYS`. An `ECHCONFIG` block holds the same bytes as an `ECH CONFIGS` block, so rename its label for an upstream client. An RFC 9934 server key cannot be renamed; for an upstream server, use a key from `pasadizo generate ech-keypair` without `--format`.
 
 What an upstream peer cannot use:
@@ -91,13 +93,17 @@ What an upstream peer cannot use:
 - `multipath` (not released yet) needs Pasadizo on both sides.
 - `gost` talks to gost servers, not to sing-box.
 
-Where Pasadizo behaves differently with an upstream configuration: an outbound group does not count a failure of its member when the proxy server answered but could not reach the destination, and a `urltest` group really tests every `interval`, where upstream skips every other round and so tests at twice its `interval`.
+Where Pasadizo behaves differently with an upstream configuration: an outbound group does not count a failure of its member when the proxy server answered but could not reach the destination, and a `urltest` group really tests every `interval`, where upstream skips every other round and so tests at twice its `interval`. The uTLS fingerprint `chrome` (and an empty one) sends the ClientHello of Chrome 158, where upstream sends that of Chrome 133.
 
 Pasadizo follows upstream's `testing` branch, so it has upstream 1.15's changes too. A 1.14 configuration that upstream 1.15 refuses, Pasadizo refuses as well: the TUN `stack` values `gvisor` and `mixed` need the `with_gvisor` build tag, which neither upstream 1.15 releases nor Pasadizo releases have (remove `stack`, see the [migration](../docs/migration.md)).
 
 ## sing-quic
 
 Pasadizo builds with its own [sing-quic](https://github.com/pasadizo-net/sing-quic), upstream's library plus the changes Pasadizo needs in it (today: connection statistics of the Hysteria2 client, and Careful Resume in its BBR sender). `go.mod` takes it with a `replace` of `github.com/sagernet/sing-quic`, so no import path changes. The `require` line keeps the commit sing-box pins; `.github/pasadizo/check-sing-quic.sh`, which CI runs, fails when the replaced commit does not contain it, because the build would then pass on older QUIC code than sing-box asks for. After an upstream sync moves the pin: merge the sync pull request of `pasadizo-net/sing-quic`, then move the `replace` to the new commit of its `main` (the script's header has the command).
+
+## utls
+
+Pasadizo builds with its own [utls](https://github.com/pasadizo-net/utls), metacubex's uTLS (the one sing-box uses) plus the changes Pasadizo needs in it (today: the client verifies an ML-DSA server certificate in TLS 1.3, which the `chrome` fingerprint needs because Chrome 158 offers ML-DSA). It is a plain repository with upstream's history, not a GitHub fork, and its changes are not offered upstream. `go.mod` and `test/go.mod` take it with a `replace` of `github.com/metacubex/utls`, so no import path changes. `.github/pasadizo/check-fork.sh`, which CI runs for it as for sing-quic, fails when the replaced commit is not on its `main` or does not contain the version sing-box pins. After an upstream sync moves the pin: bring the new upstream version into `pasadizo-net/utls` on a branch, merge it, then move the `replace` to the new commit of its `main` (the script's header has the command).
 
 ## Releases
 
