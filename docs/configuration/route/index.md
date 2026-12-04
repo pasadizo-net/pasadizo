@@ -4,6 +4,10 @@ icon: material/alert-decagram
 
 # Route
 
+!!! quote "Pasadizo"
+
+    :material-plus: [egress_guard](#egress_guard)
+
 !!! quote "Changes in sing-box 1.14.0"
 
     :material-plus: [default_http_client](#default_http_client)  
@@ -50,6 +54,7 @@ icon: material/alert-decagram
     "default_network_type": [],
     "default_fallback_network_type": [],
     "default_fallback_delay": "",
+    "egress_guard": {},
     
     // Removed
 
@@ -194,3 +199,32 @@ See [Dial Fields](/configuration/shared/dial/#fallback_network_type) for details
 !!! question "Since sing-box 1.11.0"
 
 See [Dial Fields](/configuration/shared/dial/#fallback_delay) for details.
+
+#### egress_guard
+
+!!! question "Pasadizo only"
+
+The addresses that a `direct` outbound may reach. A connection through a `direct` outbound leaves without a tunnel, so a route that sends a destination to `direct` by mistake sends its traffic in the clear. The guard refuses such a connection before its first packet, logs it as a warning and counts it in the [metrics](/configuration/experimental/metrics/#metrics). No guard if empty.
+
+```json
+{
+  "egress_guard": {
+    "rule_set": ["geoip-ir"],
+    "ip_cidr": ["77.104.112.0/22"]
+  }
+}
+```
+
+The guard checks the address that the connection really goes to, after DNS: the address of a TCP connection, each destination of a UDP socket, and each ICMP flow. A name that resolves to several addresses is dialed on the allowed ones only, and is refused when none is allowed. Private, loopback, link-local, multicast, broadcast and shared (`100.64.0.0/10`) addresses are always allowed, so the local networks and their DNS servers stay reachable.
+
+Only `direct` outbounds are checked. A proxy outbound dials its server through a dialer of its own, which the guard does not see, so the server of a tunnel needs no entry here.
+
+The log line and the `sing_box_egress_guard_recent` metric name the refused destination as a URL: the scheme from the port (`https` for TCP 443, `http` for 80, `quic` for UDP 443, `dns` for 53, `icmp`, else the network and the port), then the domain of the connection, or its address when it had none. The path is never known, because the connection is refused before it sends a request.
+
+##### rule_set
+
+Tags of [rule-sets](/configuration/rule-set/) whose IP CIDR rules hold the allowed addresses. Other rules of the rule-set, such as domain rules, are ignored. The guard follows each update of the rule-set.
+
+##### ip_cidr
+
+Allowed address ranges, besides those of `rule_set`.

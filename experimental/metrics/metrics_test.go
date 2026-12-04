@@ -264,3 +264,32 @@ func TestWriteMetricsWithoutBudgets(t *testing.T) {
 	writeMetrics(&buffer, &metricsSnapshot{StartTime: time.UnixMilli(1764230000250)})
 	require.NotContains(t, buffer.String(), "sing_box_brutal_budget_")
 }
+
+func TestWriteEgressGuardMetrics(t *testing.T) {
+	t.Parallel()
+	var buffer bytes.Buffer
+	writeMetrics(&buffer, &metricsSnapshot{
+		StartTime: time.UnixMilli(1764230000250),
+		Counters: boxMetrics.Snapshot{
+			Egress: []boxMetrics.EgressSnapshot{{Outbound: "direct", Network: "tcp", Port: 443, Blocked: 3}},
+			EgressRecent: []boxMetrics.EgressRecentSnapshot{{
+				Outbound: "direct", Network: "tcp", Address: netip.MustParseAddr("142.250.0.1"), Port: 443,
+				Domain: "www.google.com", URL: "https://www.google.com/", Blocked: 2,
+			}},
+		},
+	})
+	require.Contains(t, buffer.String(), `# HELP sing_box_egress_guard_blocked_total Direct connections that route.egress_guard refused, per outbound, network and port.
+# TYPE sing_box_egress_guard_blocked_total counter
+sing_box_egress_guard_blocked_total{outbound="direct",network="tcp",port="443"} 3
+# HELP sing_box_egress_guard_recent Refusals of route.egress_guard per destination, while the last one is less than 10 minutes old.
+# TYPE sing_box_egress_guard_recent gauge
+sing_box_egress_guard_recent{outbound="direct",network="tcp",address="142.250.0.1",port="443",domain="www.google.com",url="https://www.google.com/"} 2
+`)
+}
+
+func TestWriteMetricsWithoutEgressGuard(t *testing.T) {
+	t.Parallel()
+	var buffer bytes.Buffer
+	writeMetrics(&buffer, &metricsSnapshot{StartTime: time.UnixMilli(1764230000250)})
+	require.NotContains(t, buffer.String(), "sing_box_egress_guard_")
+}

@@ -251,6 +251,15 @@ func New(options Options) (*Box, error) {
 	if err != nil {
 		return nil, E.Cause(err, "initialize router")
 	}
+	// Before the outbounds: a direct outbound's dialer reads the guard from
+	// the context when it is created.
+	egressGuard, err := route.NewEgressGuard(ctx, router, logFactory.NewLogger("egress-guard"), routeOptions.EgressGuard)
+	if err != nil {
+		return nil, E.Cause(err, "initialize egress guard")
+	}
+	if egressGuard != nil {
+		service.MustRegister[adapter.EgressGuard](ctx, egressGuard)
+	}
 	if needClashAPI || needMetrics || needAPIService || options.PlatformLogWriter != nil {
 		trafficManager := trafficcontrol.NewManager()
 		service.MustRegisterPtr(ctx, trafficManager)
