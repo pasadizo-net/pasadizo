@@ -290,8 +290,8 @@ github.com/oschwald/maxminddb-golang v1.13.1 h1:G3wwjdN9JmIK2o/ermkHM+98oX5fS+k5
 github.com/oschwald/maxminddb-golang v1.13.1/go.mod h1:K4pgV9N/GcK694KSTmVSDTODk4IsCNThNdTmnaBZ/F8=
 github.com/pasadizo-net/quic-go v0.0.0-20261203012519-62ff5e2e1b18 h1:U+sNgRXfazZdkKRqEB+1T8r3/uYW+fTyoD6Ig2L8qbk=
 github.com/pasadizo-net/quic-go v0.0.0-20261203012519-62ff5e2e1b18/go.mod h1:Zo98Ai4X4V5LfA+9lieDJyoYRQlhMQBvVSWQgD2uNe4=
-github.com/pasadizo-net/sing-quic v0.0.0-20261203222142-f84cf3500bd7 h1:pgjpBkTImAVFIJ2WlMc3M0L4QUMqa1bX/igtivS9JMI=
-github.com/pasadizo-net/sing-quic v0.0.0-20261203222142-f84cf3500bd7/go.mod h1:45ZS3gzidxfWCMVF5ZEc992DtVzVpRKLQok9+01amro=
+github.com/pasadizo-net/sing-quic v0.0.0-20261203233630-e5dabe3353b3 h1:4012nMltDSw8/7EdsY0b2VMaglsIqfDN5jCoAvmSLSA=
+github.com/pasadizo-net/sing-quic v0.0.0-20261203233630-e5dabe3353b3/go.mod h1:45ZS3gzidxfWCMVF5ZEc992DtVzVpRKLQok9+01amro=
 github.com/pb33f/go-yaml v0.2.0 h1:t9fYMVk2BGlBIu6L07gryB+gOWt8rjEJO7e/jdBSqCo=
 github.com/pb33f/go-yaml v0.2.0/go.mod h1:QvWdkHP5VjFYAeHMQUkaPQqREaQnBNOXmWzAjNrnSdo=
 github.com/pb33f/ordered-map/v2 v2.3.2 h1:wDyaZ2Pv9QLh64X4utCeD5Zoi9nIv2aW3lwv172O5PQ=

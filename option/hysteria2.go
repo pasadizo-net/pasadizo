@@ -46,10 +46,13 @@ type Hysteria2InboundOptions struct {
 
 // Hysteria2BrutalBudget names a send rate that Brutal senders share: each sends
 // at its own rate at most, and all that name the budget together send at most
-// Mbps. The name is known in the whole process.
+// Mbps. The name is known in the whole process. Weight is the weight of each
+// connection in the budget, one if zero: senders that the budget holds have
+// parts of it in proportion to their weights.
 type Hysteria2BrutalBudget struct {
-	Name string `json:"name,omitempty"`
-	Mbps int    `json:"mbps,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Mbps   int    `json:"mbps,omitempty"`
+	Weight uint32 `json:"weight,omitempty"`
 }
 
 // Hysteria2CarefulResumeOptions turns on Careful Resume (RFC 9959) for the
