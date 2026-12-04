@@ -56,7 +56,12 @@ revision() {
 }
 
 clone="$(mktemp -d)"
-trap 'rm -rf "$clone"' EXIT
+# A fetch can start `git gc --auto` in the background, which still writes into
+# the clone while the trap removes it; turn it off, and never let the cleanup
+# fail the check.
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
+    GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
+trap 'rm -rf "$clone" || true' EXIT
 git clone --quiet --bare --filter=blob:none "$ours" "$clone"
 # upstream's tags, for a require line that names a release
 git -C "$clone" fetch --quiet --filter=blob:none "$upstream" '+refs/tags/*:refs/tags/*' || true
