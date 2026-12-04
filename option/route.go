@@ -33,6 +33,9 @@ type RouteOptions struct {
 type EgressGuardOptions struct {
 	RuleSet badoption.Listable[string]       `json:"rule_set,omitempty" reference:"rule_set"`
 	IPCIDR  badoption.Listable[netip.Prefix] `json:"ip_cidr,omitempty"`
+	// ExcludeOutbound names direct outbounds that are not checked, such as
+	// one bound to a tunnel interface.
+	ExcludeOutbound badoption.Listable[string] `json:"exclude_outbound,omitempty"`
 }
 
 type GeoIPOptions struct {

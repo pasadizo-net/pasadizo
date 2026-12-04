@@ -67,6 +67,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		Options:        options.DialerOptions,
 		RemoteIsDomain: true,
 		DirectOutbound: true,
+		OutboundTag:    tag,
 	})
 	if err != nil {
 		return nil, err
@@ -76,7 +77,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		ctx:         ctx,
 		logger:      logger,
 		network:     service.FromContext[adapter.NetworkManager](ctx),
-		egressGuard: service.FromContext[adapter.EgressGuard](ctx),
+		egressGuard: egressGuardFor(ctx, tag),
 		//nolint:staticcheck
 		domainStrategy: C.DomainStrategy(options.DomainStrategy),
 		dialer:         outboundDialer.(parallelResolveDialer),
@@ -92,6 +93,15 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		outbound.icmpPort = ping.NewPort(ctx, logger, defaultDialer.ICMPControl(), 0)
 	}
 	return outbound, nil
+}
+
+// egressGuardFor returns the egress guard when it checks this outbound.
+func egressGuardFor(ctx context.Context, tag string) adapter.EgressGuard {
+	guard := service.FromContext[adapter.EgressGuard](ctx)
+	if guard == nil || !guard.Guards(tag) {
+		return nil
+	}
+	return guard
 }
 
 func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
