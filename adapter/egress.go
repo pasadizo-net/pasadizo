@@ -10,6 +10,9 @@ import (
 // tunnel, so a wrong route there sends traffic in the clear; the guard refuses
 // those connections instead and reports them.
 type EgressGuard interface {
+	// Guards reports whether the direct outbound with this tag is checked:
+	// every one is, except those in exclude_outbound.
+	Guards(outbound string) bool
 	// Allowed reports whether a direct connection may reach the address. It
 	// neither logs nor counts.
 	Allowed(address netip.Addr) bool

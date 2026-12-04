@@ -18,6 +18,10 @@ type prefixGuard struct {
 	checks  []netip.AddrPort
 }
 
+func (*prefixGuard) Guards(string) bool {
+	return true
+}
+
 func (g *prefixGuard) Allowed(address netip.Addr) bool {
 	return g.allowed.Contains(address)
 }

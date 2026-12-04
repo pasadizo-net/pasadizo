@@ -27,6 +27,7 @@ type EgressGuard struct {
 	registry *metrics.Registry
 	ruleSets []string
 	prefixes *netipx.IPSet
+	excluded map[string]bool
 
 	// sets holds the IP sets of the rule sets, built on the first check and
 	// again whenever one of the rule sets is updated.
@@ -58,13 +59,22 @@ func NewEgressGuard(ctx context.Context, router adapter.Router, logger log.Conte
 	if err != nil {
 		return nil, E.Cause(err, "ip_cidr")
 	}
+	excluded := make(map[string]bool, len(options.ExcludeOutbound))
+	for _, tag := range options.ExcludeOutbound {
+		excluded[tag] = true
+	}
 	return &EgressGuard{
+		excluded: excluded,
 		router:   router,
 		logger:   logger,
 		registry: metrics.FromContext(ctx),
 		ruleSets: options.RuleSet,
 		prefixes: prefixes,
 	}, nil
+}
+
+func (g *EgressGuard) Guards(outbound string) bool {
+	return !g.excluded[outbound]
 }
 
 // alwaysAllowed are the addresses that never leave the local networks.

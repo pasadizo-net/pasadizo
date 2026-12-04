@@ -50,6 +50,17 @@ func TestEgressGuardAllowed(t *testing.T) {
 	}
 }
 
+func TestEgressGuardExcludeOutbound(t *testing.T) {
+	t.Parallel()
+	guard, err := NewEgressGuard(context.Background(), nil, log.NewNOPFactory().NewLogger("egress-guard"), &option.EgressGuardOptions{
+		ExcludeOutbound: []string{"starlink"},
+	})
+	require.NoError(t, err)
+	require.True(t, guard.Guards("direct"))
+	require.True(t, guard.Guards(""))
+	require.False(t, guard.Guards("starlink"))
+}
+
 func TestEgressGuardCheck(t *testing.T) {
 	t.Parallel()
 	registry := metrics.NewRegistry()

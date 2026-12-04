@@ -210,14 +210,15 @@ The addresses that a `direct` outbound may reach. A connection through a `direct
 {
   "egress_guard": {
     "rule_set": ["geoip-ir"],
-    "ip_cidr": ["77.104.112.0/22"]
+    "ip_cidr": ["77.104.112.0/22"],
+    "exclude_outbound": ["starlink"]
   }
 }
 ```
 
 The guard checks the address that the connection really goes to, after DNS: the address of a TCP connection, each destination of a UDP socket, and each ICMP flow. A name that resolves to several addresses is dialed on the allowed ones only, and is refused when none is allowed. Private, loopback, link-local, multicast, broadcast and shared (`100.64.0.0/10`) addresses are always allowed, so the local networks and their DNS servers stay reachable.
 
-Only `direct` outbounds are checked. A proxy outbound dials its server through a dialer of its own, which the guard does not see, so the server of a tunnel needs no entry here.
+Only `direct` outbounds are checked, all of them except those in `exclude_outbound`. A proxy outbound dials its server through a dialer of its own, which the guard does not see, so the server of a tunnel needs no entry here.
 
 The log line and the `sing_box_egress_guard_recent` metric name the refused destination as a URL: the scheme from the port (`https` for TCP 443, `http` for 80, `quic` for UDP 443, `dns` for 53, `icmp`, else the network and the port), then the domain of the connection, or its address when it had none. The path is never known, because the connection is refused before it sends a request.
 
@@ -228,3 +229,7 @@ Tags of [rule-sets](/configuration/rule-set/) whose IP CIDR rules hold the allow
 ##### ip_cidr
 
 Allowed address ranges, besides those of `rule_set`.
+
+##### exclude_outbound
+
+Tags of `direct` outbounds that the guard does not check, such as one bound to a tunnel interface (`bind_interface` of a WireGuard or OpenVPN device), whose traffic is encrypted although it is `direct` to Pasadizo. A `direct` outbound that is not named here is checked, so a new one is guarded by default.

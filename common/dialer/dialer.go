@@ -27,6 +27,9 @@ type Options struct {
 	DisableEmptyDirectCheck bool
 	DirectOutbound          bool
 	DefaultOutbound         bool
+	// OutboundTag names the direct outbound that owns the dialer, for
+	// route.egress_guard.exclude_outbound.
+	OutboundTag string
 }
 
 // TODO: merge with NewWithOptions
@@ -68,7 +71,9 @@ func NewWithOptions(options Options) (N.Dialer, error) {
 			return nil, err
 		}
 		if options.DirectOutbound {
-			defaultDialer.egressGuard = service.FromContext[adapter.EgressGuard](options.Context)
+			if guard := service.FromContext[adapter.EgressGuard](options.Context); guard != nil && guard.Guards(options.OutboundTag) {
+				defaultDialer.egressGuard = guard
+			}
 		}
 		dialer = defaultDialer
 	}
