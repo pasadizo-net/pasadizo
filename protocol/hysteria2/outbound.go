@@ -50,6 +50,7 @@ type Outbound struct {
 	next    atomic.Uint32
 
 	carefulResume *congestion.CarefulResumeStore
+	budgetSocket  *brutalBudgetSocket
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.Hysteria2OutboundOptions) (adapter.Outbound, error) {
@@ -158,6 +159,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	budgetSocket, err := newBrutalBudgetSocket(options.BrutalBudget, logger)
+	if err != nil {
+		return nil, err
+	}
 	clientOptions := hysteria2.ClientOptions{
 		Context:            ctx,
 		Dialer:             outboundDialer,
@@ -209,6 +214,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		logger:        logger,
 		clients:       clients,
 		carefulResume: carefulResume,
+		budgetSocket:  budgetSocket,
 	}, nil
 }
 
@@ -337,6 +343,11 @@ func (h *Outbound) CloseIdleConnections() {
 func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateInitialize {
 		return nil
+	}
+	// Added first, so it closes last, after the clients whose senders are in
+	// the budget.
+	if err := h.budgetSocket.start(scope); err != nil {
+		return err
 	}
 	if h.carefulResume != nil {
 		// Added first, so it closes last, after the clients whose
