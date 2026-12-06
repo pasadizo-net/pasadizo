@@ -152,6 +152,8 @@ Requires HTTP/2 or HTTP/3. With `version` 3 or unset, the client falls back to H
 
 The device must be registered with WARP first. `pasadizo tools warp register` registers one and prints this endpoint, ready to use; add `-o <tag>` to reach the WARP API through an outbound of the configuration. It prints the device ID and token on standard error.
 
+`pasadizo tools warp scan` tries the endpoint against other WARP edges and lists the ones that carry traffic, fastest first, to choose `server` from. It works for a WARP `wireguard` endpoint too. Each try keeps the outbounds and DNS servers of the configuration, so a `detour` on the endpoint still applies.
+
 To register by hand instead:
 Use the enrolled key and its certificate as `client_key` and `client_certificate`, and pin the endpoint key with `certificate_public_key_sha256` in [TLS](/configuration/shared/tls/#outbound).
 Set `address` to the addresses given at registration, `path` to `/` and the `Host` header to `cloudflareaccess.com`.
