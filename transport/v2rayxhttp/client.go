@@ -32,6 +32,7 @@ const (
 	// gives up.
 	http2PingInterval = 30 * time.Second
 	// Idle HTTP/1.1 connections kept for the POST requests of all sessions.
+	// The server closes a connection after the same idle time.
 	maxIdleConnections = 32
 	idleConnTimeout    = 90 * time.Second
 	// The window of the uplink: a post is sent only when fewer than this many

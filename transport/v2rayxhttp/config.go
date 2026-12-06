@@ -36,6 +36,14 @@ const (
 	// after this time, as in Xray-core.
 	sessionTTL = 30 * time.Second
 
+	// The server-wide limits of the sessions that have POST requests but no
+	// GET request. Their bytes reach no inner protocol, which would check
+	// them, so without a limit a peer that knows the path could fill the
+	// memory with sessions of up to sc_max_buffered_posts posts each. A POST
+	// over a limit gets 503 Service Unavailable.
+	maxUnconnectedSessions = 1024
+	maxUnconnectedBytes    = 64 << 20
+
 	// An Xray-core session id is a UUID. This is the longest id the server
 	// keeps.
 	maxSessionIDLength = 128
