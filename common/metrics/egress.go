@@ -3,6 +3,7 @@ package metrics
 import (
 	"net/netip"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -10,6 +11,12 @@ import (
 // EgressRecentWindow is how long a destination that the egress guard refused
 // stays in the recent metric after its last refusal.
 const EgressRecentWindow = 10 * time.Minute
+
+// EgressRecentLimit is the most destinations the recent metric holds. A
+// client that sweeps addresses or ports would otherwise add one series per
+// destination; a refusal of a new destination while the metric is full is
+// counted in the total only, and as a dropped destination.
+const EgressRecentLimit = 256
 
 type egressKey struct {
 	outbound string
@@ -27,26 +34,60 @@ type egressRecentKey struct {
 }
 
 type egressRecent struct {
-	count atomic.Uint64
-	last  atomic.Int64 // unix nanoseconds
+	count uint64
+	last  int64 // unix nanoseconds
+}
+
+// egressRecentSet holds the destinations of the recent metric. Refusals are
+// rare (misrouted direct traffic), so one mutex is enough.
+type egressRecentSet struct {
+	access  sync.Mutex
+	entries map[egressRecentKey]*egressRecent
+	dropped uint64
+}
+
+// prune drops the destinations whose last refusal is older than
+// EgressRecentWindow. The caller holds access.
+func (s *egressRecentSet) prune(now time.Time) {
+	oldest := now.Add(-EgressRecentWindow).UnixNano()
+	for key, recent := range s.entries {
+		if recent.last < oldest {
+			delete(s.entries, key)
+		}
+	}
 }
 
 // EgressBlocked counts a connection that the egress guard refused: by
 // outbound, network and port for good, and with its address, domain and URL
-// for EgressRecentWindow, so an alert can name the destination.
+// for EgressRecentWindow, so an alert can name the destination. At most
+// EgressRecentLimit destinations are held at a time.
 func (r *Registry) EgressBlocked(outbound string, network string, destination netip.AddrPort, domain string, url string) {
 	if r == nil {
 		return
 	}
 	loadCounter(&r.egress, egressKey{outbound, network, destination.Port()}).Add(1)
 	key := egressRecentKey{outbound, network, destination.Addr(), destination.Port(), domain, url}
-	value, loaded := r.egressRecent.Load(key)
+	now := time.Now()
+	set := &r.egressRecent
+	set.access.Lock()
+	defer set.access.Unlock()
+	recent, loaded := set.entries[key]
 	if !loaded {
-		value, _ = r.egressRecent.LoadOrStore(key, new(egressRecent))
+		if len(set.entries) >= EgressRecentLimit {
+			set.prune(now)
+		}
+		if len(set.entries) >= EgressRecentLimit {
+			set.dropped++
+			return
+		}
+		if set.entries == nil {
+			set.entries = make(map[egressRecentKey]*egressRecent)
+		}
+		recent = new(egressRecent)
+		set.entries[key] = recent
 	}
-	recent := value.(*egressRecent)
-	recent.count.Add(1)
-	recent.last.Store(time.Now().UnixNano())
+	recent.count++
+	recent.last = now.UnixNano()
 }
 
 type EgressSnapshot struct {
@@ -66,9 +107,10 @@ type EgressRecentSnapshot struct {
 	Blocked  uint64
 }
 
-// egressSnapshot reads the egress counters, and drops the recent
-// destinations whose last refusal is older than EgressRecentWindow.
-func (r *Registry) egressSnapshot(now time.Time) ([]EgressSnapshot, []EgressRecentSnapshot) {
+// egressSnapshot reads the egress counters and the number of dropped recent
+// destinations, and drops the recent destinations whose last refusal is older
+// than EgressRecentWindow.
+func (r *Registry) egressSnapshot(now time.Time) ([]EgressSnapshot, []EgressRecentSnapshot, uint64) {
 	var (
 		blocked []EgressSnapshot
 		recent  []EgressRecentSnapshot
@@ -83,14 +125,10 @@ func (r *Registry) egressSnapshot(now time.Time) ([]EgressSnapshot, []EgressRece
 		})
 		return true
 	})
-	oldest := now.Add(-EgressRecentWindow).UnixNano()
-	r.egressRecent.Range(func(key, value any) bool {
-		destination := key.(egressRecentKey)
-		statistics := value.(*egressRecent)
-		if statistics.last.Load() < oldest {
-			r.egressRecent.Delete(key)
-			return true
-		}
+	set := &r.egressRecent
+	set.access.Lock()
+	set.prune(now)
+	for destination, statistics := range set.entries {
 		recent = append(recent, EgressRecentSnapshot{
 			Outbound: destination.outbound,
 			Network:  destination.network,
@@ -98,10 +136,11 @@ func (r *Registry) egressSnapshot(now time.Time) ([]EgressSnapshot, []EgressRece
 			Port:     destination.port,
 			Domain:   destination.domain,
 			URL:      destination.url,
-			Blocked:  statistics.count.Load(),
+			Blocked:  statistics.count,
 		})
-		return true
-	})
+	}
+	dropped := set.dropped
+	set.access.Unlock()
 	sort.Slice(blocked, func(i, j int) bool {
 		a, b := blocked[i], blocked[j]
 		if a.Outbound != b.Outbound {
@@ -122,5 +161,5 @@ func (r *Registry) egressSnapshot(now time.Time) ([]EgressSnapshot, []EgressRece
 		}
 		return a.Outbound < b.Outbound
 	})
-	return blocked, recent
+	return blocked, recent, dropped
 }

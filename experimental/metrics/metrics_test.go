@@ -276,6 +276,7 @@ func TestWriteEgressGuardMetrics(t *testing.T) {
 				Outbound: "direct", Network: "tcp", Address: netip.MustParseAddr("142.250.0.1"), Port: 443,
 				Domain: "www.google.com", URL: "https://www.google.com/", Blocked: 2,
 			}},
+			EgressRecentDropped: 5,
 		},
 	})
 	require.Contains(t, buffer.String(), `# HELP sing_box_egress_guard_blocked_total Direct connections that route.egress_guard refused, per outbound, network and port.
@@ -284,6 +285,9 @@ sing_box_egress_guard_blocked_total{outbound="direct",network="tcp",port="443"} 
 # HELP sing_box_egress_guard_recent Refusals of route.egress_guard per destination, while the last one is less than 10 minutes old.
 # TYPE sing_box_egress_guard_recent gauge
 sing_box_egress_guard_recent{outbound="direct",network="tcp",address="142.250.0.1",port="443",domain="www.google.com",url="https://www.google.com/"} 2
+# HELP sing_box_egress_guard_recent_dropped_total Refusals of route.egress_guard to a new destination that sing_box_egress_guard_recent left out because it was full.
+# TYPE sing_box_egress_guard_recent_dropped_total counter
+sing_box_egress_guard_recent_dropped_total 5
 `)
 }
 
