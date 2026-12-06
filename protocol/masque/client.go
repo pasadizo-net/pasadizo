@@ -70,16 +70,25 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		options.MTU = masque.DefaultMTU
 	}
 	version := options.ResolvedVersion()
-	var http3Settings map[uint64]uint64
+	var (
+		http3Settings       map[uint64]uint64
+		http2ProtocolHeader string
+	)
 	if options.WARP {
-		if version != 3 {
-			return nil, E.New("WARP mode requires HTTP/3")
+		switch version {
+		case 2:
+		case 3:
+			if http.NewHTTP3Client == nil {
+				if options.Version == 3 {
+					return nil, C.ErrQUICNotIncluded
+				}
+				version = 2
+			}
+		default:
+			return nil, E.New("WARP mode requires HTTP/2 or HTTP/3")
 		}
-		if http.NewHTTP3Client == nil {
-			return nil, C.ErrQUICNotIncluded
-		}
-		options.DisableVersionFallback = true
 		http3Settings = masque.WARPHTTP3Settings()
+		http2ProtocolHeader = masque.WARPHTTP2ProtocolHeader
 	}
 	http2Options := options.HTTP2Options
 	if version == 3 {
@@ -133,6 +142,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		HTTP2Options:           http2Options,
 		HTTP3Options:           options.HTTP3Options,
 		HTTP3Settings:          http3Settings,
+		HTTP2ProtocolHeader:    http2ProtocolHeader,
 	})
 	if err != nil {
 		return nil, err

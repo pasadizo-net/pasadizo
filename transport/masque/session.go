@@ -39,11 +39,14 @@ type session struct {
 	reader         *std_bufio.Reader
 	handler        sessionHandler
 	packetHeadroom func() int
-	stopClose      func() bool
-	writeAccess    sync.Mutex
+	// warp drops the context ID from datagrams carried in capsules: the WARP
+	// edge sends and expects bare IP packets in them over HTTP/2.
+	warp        bool
+	stopClose   func() bool
+	writeAccess sync.Mutex
 }
 
-func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionHandler, packetHeadroom func() int) *session {
+func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionHandler, packetHeadroom func() int, warp bool) *session {
 	sessionCtx, cancel := context.WithCancelCause(ctx)
 	datagrams, _ := stream.(transportHTTP.DatagramStream)
 	current := &session{
@@ -54,6 +57,7 @@ func newSession(ctx context.Context, stream io.ReadWriteCloser, handler sessionH
 		reader:         std_bufio.NewReader(stream),
 		handler:        handler,
 		packetHeadroom: packetHeadroom,
+		warp:           warp,
 	}
 	current.stopClose = context.AfterFunc(sessionCtx, func() {
 		stream.Close()
@@ -121,6 +125,15 @@ func (s *session) loopCapsule() error {
 }
 
 func (s *session) readDatagramCapsule(length int) error {
+	if s.warp && length > 0 {
+		first, err := s.reader.Peek(1)
+		if err != nil {
+			return err
+		}
+		if version := first[0] >> 4; version == 4 || version == 6 {
+			return s.readPacket(length)
+		}
+	}
 	contextID, contextLength, err := transportHTTP.ReadVarint(s.reader)
 	if err != nil {
 		return err
@@ -129,14 +142,22 @@ func (s *session) readDatagramCapsule(length int) error {
 		return E.New("malformed datagram capsule")
 	}
 	payloadLength := length - contextLength
-	if contextID != 0 || payloadLength == 0 || payloadLength > maxPacketSize {
+	if contextID != 0 {
 		_, err = s.reader.Discard(payloadLength)
+		return err
+	}
+	return s.readPacket(payloadLength)
+}
+
+func (s *session) readPacket(payloadLength int) error {
+	if payloadLength == 0 || payloadLength > maxPacketSize {
+		_, err := s.reader.Discard(payloadLength)
 		return err
 	}
 	headroom := s.packetHeadroom()
 	buffer := buf.NewSize(headroom + payloadLength)
 	buffer.Resize(headroom, 0)
-	_, err = buffer.ReadFullFrom(s.reader, payloadLength)
+	_, err := buffer.ReadFullFrom(s.reader, payloadLength)
 	if err != nil {
 		buffer.Release()
 		return err
@@ -209,7 +230,7 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 				}
 				err = E.New("QUIC connection is unable to carry ", minimumLinkMTU, " bytes packets")
 			case errors.Is(err, transportHTTP.ErrDatagramUnsupported):
-				capsules = append(capsules, datagram)
+				capsules = append(capsules, s.capsuleDatagram(datagram))
 				continue
 			}
 			datagram.Release()
@@ -217,7 +238,7 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 			buf.ReleaseMulti(buffers[i+1:])
 			return err
 		}
-		capsules = append(capsules, datagram)
+		capsules = append(capsules, s.capsuleDatagram(datagram))
 	}
 	if len(capsules) == 0 {
 		return nil
@@ -225,4 +246,12 @@ func (s *session) writePackets(buffers []*buf.Buffer) error {
 	s.writeAccess.Lock()
 	defer s.writeAccess.Unlock()
 	return transportHTTP.WriteDatagramCapsules(s.stream, capsules)
+}
+
+// capsuleDatagram makes a datagram with a context ID ready to go in a capsule.
+func (s *session) capsuleDatagram(datagram *buf.Buffer) *buf.Buffer {
+	if s.warp {
+		datagram.Advance(1)
+	}
+	return datagram
 }
