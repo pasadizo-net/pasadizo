@@ -30,6 +30,12 @@ type Options struct {
 	// OutboundTag names the direct outbound that owns the dialer, for
 	// route.egress_guard.exclude_outbound.
 	OutboundTag string
+	// GuardEgress checks the dialer with route.egress_guard when it has no
+	// detour, as the dialer of a direct outbound: for a component that sends
+	// from the box itself, such as a DNS server, NTP or an HTTP client.
+	// EgressName names it in the log and the metrics of a refusal.
+	GuardEgress bool
+	EgressName  string
 }
 
 // TODO: merge with NewWithOptions
@@ -70,9 +76,14 @@ func NewWithOptions(options Options) (N.Dialer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if options.DirectOutbound {
-			if guard := service.FromContext[adapter.EgressGuard](options.Context); guard != nil && guard.Guards(options.OutboundTag) {
+		if guard := service.FromContext[adapter.EgressGuard](options.Context); guard != nil {
+			switch {
+			case options.DirectOutbound && guard.Guards(options.OutboundTag):
 				defaultDialer.egressGuard = guard
+				defaultDialer.egressName = options.OutboundTag
+			case options.GuardEgress:
+				defaultDialer.egressGuard = guard
+				defaultDialer.egressName = options.EgressName
 			}
 		}
 		dialer = defaultDialer

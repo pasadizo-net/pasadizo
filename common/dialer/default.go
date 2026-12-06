@@ -56,9 +56,11 @@ type DefaultDialer struct {
 	fallbackNetworkType    []C.InterfaceType
 	networkFallbackDelay   time.Duration
 	networkLastFallback    common.TypedValue[time.Time]
-	// egressGuard is set only on the dialer of a direct outbound
-	// (route.egress_guard); nil allows every address.
+	// egressGuard is set on the dialer of a direct outbound, and of a DNS
+	// server, NTP or an HTTP client without a detour (route.egress_guard);
+	// nil allows every address. egressName names the dialer in a refusal.
 	egressGuard adapter.EgressGuard
+	egressName  string
 }
 
 func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDialer, error) {
@@ -297,7 +299,7 @@ func (d *DefaultDialer) DialContext(ctx context.Context, network string, address
 		return nil, E.New("domain not resolved")
 	}
 	if d.egressGuard != nil {
-		if err := d.egressGuard.Check(ctx, network, address.AddrPort()); err != nil {
+		if err := d.checkEgress(ctx, network, address.AddrPort()); err != nil {
 			return nil, err
 		}
 	}
@@ -544,12 +546,12 @@ func (d *DefaultDialer) trackPacketConn(ctx context.Context, destination M.Socks
 	}
 	if d.egressGuard != nil {
 		if destination.IsIP() {
-			if err = d.egressGuard.Check(ctx, N.NetworkUDP, destination.AddrPort()); err != nil {
+			if err = d.checkEgress(ctx, N.NetworkUDP, destination.AddrPort()); err != nil {
 				conn.Close()
 				return nil, err
 			}
 		}
-		conn = newEgressPacketConn(ctx, conn, d.egressGuard)
+		conn = newEgressPacketConn(d.egressContext(ctx), conn, d.egressGuard)
 	}
 	if d.connectionManager != nil {
 		conn = d.connectionManager.TrackPacketConn(conn)

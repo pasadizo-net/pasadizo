@@ -49,7 +49,7 @@ type HTTP3Transport struct {
 }
 
 func NewHTTP3(ctx context.Context, logger log.ContextLogger, tag string, options option.RemoteHTTPSDNSServerOptions) (adapter.DNSTransport, error) {
-	transportDialer, err := dns.NewRemoteDialer(ctx, options.RemoteDNSServerOptions)
+	transportDialer, err := dns.NewRemoteDialer(ctx, tag, options.RemoteDNSServerOptions)
 	if err != nil {
 		return nil, err
 	}

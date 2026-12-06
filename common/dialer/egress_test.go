@@ -9,6 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pasadizo-net/pasadizo/adapter"
+	"github.com/pasadizo-net/pasadizo/option"
+	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/sing/service"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,10 +22,15 @@ type prefixGuard struct {
 	access     sync.Mutex
 	allowed    netip.Prefix
 	checks     []netip.AddrPort
+	outbounds  []string
 	suppressed []int
 }
 
 func (*prefixGuard) Guards(string) bool {
+	return true
+}
+
+func (*prefixGuard) GuardsDNSServer(string) bool {
 	return true
 }
 
@@ -42,10 +52,15 @@ func (g *prefixGuard) Suppressed(_ context.Context, _ string, count int) {
 	g.suppressed = append(g.suppressed, count)
 }
 
-func (g *prefixGuard) Check(_ context.Context, _ string, destination netip.AddrPort) error {
+func (g *prefixGuard) Check(ctx context.Context, _ string, destination netip.AddrPort) error {
 	g.access.Lock()
 	defer g.access.Unlock()
 	g.checks = append(g.checks, destination)
+	if metadata := adapter.ContextFrom(ctx); metadata != nil {
+		g.outbounds = append(g.outbounds, metadata.Outbound)
+	} else {
+		g.outbounds = append(g.outbounds, "")
+	}
 	if g.allowed.Contains(destination.Addr()) {
 		return nil
 	}
@@ -170,4 +185,30 @@ func BenchmarkEgressPacketConnAllowed(b *testing.B) {
 	for b.Loop() {
 		_, _ = conn.WriteTo(payload, destination)
 	}
+}
+
+// A component that sends from the box itself, such as a DNS server, is
+// guarded when it has no detour, and named in the refusal.
+func TestNewWithOptionsGuardEgress(t *testing.T) {
+	t.Parallel()
+	guard := &prefixGuard{allowed: netip.MustParsePrefix("2.144.0.0/14")}
+	ctx := service.ContextWith[adapter.EgressGuard](context.Background(), guard)
+
+	unguarded, err := NewWithOptions(Options{Context: ctx, Options: option.DialerOptions{}})
+	require.NoError(t, err)
+	require.Nil(t, unguarded.(*DefaultDialer).egressGuard)
+
+	guarded, err := NewWithOptions(Options{Context: ctx, GuardEgress: true, EgressName: "dns/plain"})
+	require.NoError(t, err)
+	_, err = guarded.DialContext(context.Background(), "udp", M.ParseSocksaddr("8.8.8.8:53"))
+	require.EqualError(t, err, "refused 8.8.8.8:53")
+	_, err = guarded.ListenPacket(context.Background(), M.ParseSocksaddr("8.8.8.8:53"))
+	require.EqualError(t, err, "refused 8.8.8.8:53")
+	require.Equal(t, []string{"dns/plain", "dns/plain"}, guard.outbounds)
+
+	// The connection's own outbound wins over the dialer's name.
+	named := adapter.WithContext(context.Background(), &adapter.InboundContext{Outbound: "direct"})
+	_, err = guarded.DialContext(named, "tcp", M.ParseSocksaddr("8.8.8.8:853"))
+	require.Error(t, err)
+	require.Equal(t, "direct", guard.outbounds[2])
 }

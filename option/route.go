@@ -28,14 +28,18 @@ type RouteOptions struct {
 	EgressGuard                *EgressGuardOptions               `json:"egress_guard,omitempty"`
 }
 
-// EgressGuardOptions lists the destinations that direct outbounds may reach.
-// Private, loopback, link-local and multicast addresses are always allowed.
+// EgressGuardOptions lists the destinations that direct outbounds, and DNS
+// servers, NTP and HTTP clients without a detour, may reach. Private,
+// loopback, link-local and multicast addresses are always allowed.
 type EgressGuardOptions struct {
 	RuleSet badoption.Listable[string]       `json:"rule_set,omitempty" reference:"rule_set"`
 	IPCIDR  badoption.Listable[netip.Prefix] `json:"ip_cidr,omitempty"`
 	// ExcludeOutbound names direct outbounds that are not checked, such as
 	// one bound to a tunnel interface.
 	ExcludeOutbound badoption.Listable[string] `json:"exclude_outbound,omitempty"`
+	// ExcludeDNSServer names DNS servers without a detour that are not
+	// checked, such as one asked in the clear on purpose.
+	ExcludeDNSServer badoption.Listable[string] `json:"exclude_dns_server,omitempty" reference:"dns_server"`
 }
 
 type GeoIPOptions struct {

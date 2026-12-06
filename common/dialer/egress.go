@@ -24,9 +24,33 @@ func (d *DefaultDialer) allowedAddresses(ctx context.Context, network string, po
 		}
 	}
 	if len(allowed) == 0 && len(addresses) > 0 {
-		return nil, d.egressGuard.Check(ctx, network, netip.AddrPortFrom(addresses[0], port))
+		return nil, d.egressGuard.Check(d.egressContext(ctx), network, netip.AddrPortFrom(addresses[0], port))
 	}
 	return allowed, nil
+}
+
+// checkEgress returns nil when the guard allows the destination, else the
+// error of the refusal, which the guard logs and counts.
+func (d *DefaultDialer) checkEgress(ctx context.Context, network string, destination netip.AddrPort) error {
+	if d.egressGuard.Allowed(destination.Addr()) {
+		return nil
+	}
+	return d.egressGuard.Check(d.egressContext(ctx), network, destination)
+}
+
+// egressContext names the dialer as the outbound of a refusal, when the
+// connection's metadata names none: a DNS server, NTP or an HTTP client
+// dials without one.
+func (d *DefaultDialer) egressContext(ctx context.Context) context.Context {
+	if d.egressName == "" {
+		return ctx
+	}
+	if metadata := adapter.ContextFrom(ctx); metadata != nil && metadata.Outbound != "" {
+		return ctx
+	}
+	ctx, metadata := adapter.ExtendContext(ctx)
+	metadata.Outbound = d.egressName
+	return ctx
 }
 
 // A guarded UDP socket logs a refused destination once per window, and at

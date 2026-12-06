@@ -23,7 +23,9 @@ var (
 )
 
 // EgressGuard refuses direct connections to addresses outside the allowed
-// rule sets and prefixes (route.egress_guard), and logs and counts each one.
+// rule sets and prefixes (route.egress_guard), and logs and counts each one:
+// those of direct outbounds, and of DNS servers, NTP and HTTP clients without
+// a detour.
 type EgressGuard struct {
 	router   adapter.Router
 	logger   log.ContextLogger
@@ -31,6 +33,8 @@ type EgressGuard struct {
 	ruleSets []string
 	prefixes *netipx.IPSet
 	excluded map[string]bool
+	// excludedDNS are the DNS servers in exclude_dns_server.
+	excludedDNS map[string]bool
 
 	// sets holds the IP sets of the rule sets, built on the first check and
 	// again whenever one of the rule sets is updated.
@@ -67,8 +71,13 @@ func NewEgressGuard(ctx context.Context, router adapter.Router, logger log.Conte
 	for _, tag := range options.ExcludeOutbound {
 		excluded[tag] = true
 	}
+	excludedDNS := make(map[string]bool, len(options.ExcludeDNSServer))
+	for _, tag := range options.ExcludeDNSServer {
+		excludedDNS[tag] = true
+	}
 	return &EgressGuard{
-		excluded: excluded,
+		excluded:    excluded,
+		excludedDNS: excludedDNS,
 		router:   router,
 		logger:   logger,
 		registry: metrics.FromContext(ctx),
@@ -79,6 +88,10 @@ func NewEgressGuard(ctx context.Context, router adapter.Router, logger log.Conte
 
 func (g *EgressGuard) Guards(outbound string) bool {
 	return !g.excluded[outbound]
+}
+
+func (g *EgressGuard) GuardsDNSServer(tag string) bool {
+	return !g.excludedDNS[tag]
 }
 
 // sharedAddressSpace is the carrier-grade NAT range (RFC 6598).
