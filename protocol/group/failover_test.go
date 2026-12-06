@@ -136,6 +136,10 @@ func (o *failingOutbound) DialContext(ctx context.Context, network string, desti
 	return nil, errTestDial
 }
 
+func (o *failingOutbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
+	return nil, errTestDial
+}
+
 // newTestFallbackOverLoadBalance builds fallback [balance [lane-0, lane-1], backup]
 // with the wiring Start does.
 func newTestFallbackOverLoadBalance(t *testing.T) (*URLTest, *LoadBalance, adapter.Outbound) {
@@ -220,6 +224,49 @@ func TestFallbackFollowsCircuitBreaker(t *testing.T) {
 		}
 	}
 	require.Equal(t, backup.Tag(), fallback.Selected(N.NetworkTCP).Tag())
+}
+
+func TestFallbackDialLeavesLoadBalanceMembers(t *testing.T) {
+	t.Parallel()
+	fallback, balance, backup := newTestFallbackOverLoadBalance(t)
+	fallback.logger = logger.NOP()
+	// A ticker already set makes Touch skip the background test loop.
+	fallback.group.ticker = time.NewTicker(time.Hour)
+	fallback.group.ticker.Stop()
+	balance.group.outbounds = []adapter.Outbound{
+		&failingOutbound{testOutbound: testOutbound{tag: "lane-0", network: []string{N.NetworkTCP, N.NetworkUDP}}},
+		&failingOutbound{testOutbound: testOutbound{tag: "lane-1", network: []string{N.NetworkTCP, N.NetworkUDP}}},
+	}
+	history := fallback.group.history
+	storeAll(history, "lane-0", "lane-1", backup.Tag())
+	balance.group.tested.Store(true)
+	balance.performUpdateCheck(context.Background(), adapter.OutboundGroupEventReasonURLTest)
+	fallback.group.tested.Store(true)
+	fallback.group.performUpdateCheck(context.Background(), adapter.OutboundGroupEventReasonURLTest)
+
+	// a connection dialed through the fallback group itself fails on the
+	// lane the balance group picked: its circuit breaker counts it, and no
+	// lane loses its history for one destination
+	destination := testDestinations(1)[0]
+	_, err := fallback.DialContext(context.Background(), N.NetworkTCP, destination)
+	require.ErrorIs(t, err, errTestDial)
+	_, err = fallback.ListenPacket(context.Background(), destination)
+	require.ErrorIs(t, err, errTestDial)
+	require.NotNil(t, history.LoadURLTestHistory("lane-0"))
+	require.NotNil(t, history.LoadURLTestHistory("lane-1"))
+	require.Equal(t, "balance", fallback.Selected(N.NetworkTCP).Tag())
+}
+
+func TestFailedTag(t *testing.T) {
+	t.Parallel()
+	_, balance, backup := newTestFallbackOverLoadBalance(t)
+	require.Equal(t, backup.Tag(), failedTag(backup, N.NetworkTCP))
+	require.Empty(t, failedTag(balance, N.NetworkTCP))
+	selector := &Selector{}
+	selector.selected.Store(balance)
+	require.Empty(t, failedTag(selector, N.NetworkTCP), "a group that selects a loadbalance group has no member to blame")
+	selector.selected.Store(backup)
+	require.Equal(t, backup.Tag(), failedTag(selector, N.NetworkTCP))
 }
 
 func TestFallbackFirstBeforeFirstRound(t *testing.T) {

@@ -206,3 +206,24 @@ func RealTag(detour adapter.Outbound, network string) string {
 		}
 	}
 }
+
+// failedTag is RealTag for an outbound whose connection failed: the tag whose
+// URL test history the failure drops. It is empty when a group on the way
+// picks its member by destination, since the member it names as selected is
+// not the one that failed, and that group keeps the account of its members
+// itself.
+func failedTag(detour adapter.Outbound, network string) string {
+	for {
+		if _, isDestinationGroup := detour.(adapter.DestinationOutboundGroup); isDestinationGroup {
+			return ""
+		}
+		group, isGroup := detour.(adapter.OutboundGroup)
+		if !isGroup {
+			return detour.Tag()
+		}
+		detour = group.Selected(network)
+		if detour == nil {
+			return ""
+		}
+	}
+}
