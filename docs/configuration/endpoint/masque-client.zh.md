@@ -139,6 +139,8 @@ CONNECT-IP 请求使用 `cf-connect-ip` 协议而不是 `connect-ip`，并且 HT
 
 设备需要先在 WARP 注册。`pasadizo tools warp register` 会注册一个设备并输出可直接使用的此 endpoint；加上 `-o <tag>` 可通过配置中的出站访问 WARP API。设备 ID 和令牌输出到标准错误。
 
+`pasadizo tools warp scan` 会用其他 WARP 边缘节点尝试此 endpoint，并按速度列出能传输流量的节点，供选择 `server`。它同样适用于 WARP 的 `wireguard` endpoint。
+
 如需手动注册：
 在 [TLS](/zh/configuration/shared/tls/#出站) 中将注册的密钥及其证书用作 `client_key` 和 `client_certificate`，并使用 `certificate_public_key_sha256` 固定端点公钥。
 将 `address` 设置为注册时获得的地址，`path` 设置为 `/`，`Host` 请求头设置为 `cloudflareaccess.com`。
