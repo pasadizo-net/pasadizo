@@ -63,6 +63,9 @@ func (c *Client) openTunnel(ctx context.Context, request tunnelRequest) (net.Con
 			return nil, nil, err
 		}
 	}
+	if c.http2ProtocolHeader != "" {
+		return c.openTunnelHTTP2Plain(ctx, request)
+	}
 	if !extendedConnectAvailable && c.tlsDialer != nil && c.disableVersionFallback {
 		return nil, nil, errExtendedConnectUnavailable
 	}
@@ -176,6 +179,37 @@ func (c *Client) openTunnelHTTP2(ctx context.Context, session *http2Session, req
 		return nil, err
 	}
 	return streamConn, nil
+}
+
+func (c *Client) openTunnelHTTP2Plain(ctx context.Context, request tunnelRequest) (net.Conn, DatagramStream, error) {
+	if c.tlsDialer == nil || c.http2Unsupported.Load() {
+		return nil, nil, ErrHTTP2Unsupported
+	}
+	session, conn, err := c.acquireHTTP2(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if session == nil {
+		conn.Close()
+		return nil, nil, ErrHTTP2Unsupported
+	}
+	authorization, err := c.authorizationFor(session.exporter, c.authority())
+	if err != nil {
+		c.releaseHTTP2(session, adapter.KeepSessionFromContext(ctx))
+		return nil, nil, err
+	}
+	httpRequest := &http.Request{
+		Method: http.MethodConnect,
+		URL:    &url.URL{Host: c.authority()},
+		Host:   c.authority(),
+		Header: buildRequestHeader(c.headers, authorization, request.originAuthorization),
+	}
+	httpRequest.Header.Set(c.http2ProtocolHeader, request.protocol)
+	streamConn, err := c.roundTripHTTP2(ctx, session, httpRequest, request.destination)
+	if err != nil {
+		return nil, nil, err
+	}
+	return streamConn, nil, nil
 }
 
 func (c *Client) authority() string {
