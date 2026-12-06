@@ -127,6 +127,8 @@ WireGuard 对等方的列表。
 
 对等方的保留字段字节。
 
+`pasadizo tools warp register --tunnel wireguard` 会注册一个 Cloudflare WARP 设备，并输出带有该设备保留字节的 WireGuard endpoint。
+
 #### workers
 
 WireGuard worker 数量。
