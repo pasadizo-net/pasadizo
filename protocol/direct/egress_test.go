@@ -15,9 +15,13 @@ type excludingGuard struct{ excluded string }
 
 func (g excludingGuard) Guards(outbound string) bool { return outbound != g.excluded }
 
+func (g excludingGuard) GuardsDNSServer(tag string) bool { return tag != g.excluded }
+
 func (excludingGuard) Allowed(netip.Addr) bool { return false }
 
 func (excludingGuard) Check(context.Context, string, netip.AddrPort) error { return nil }
+
+func (excludingGuard) Suppressed(context.Context, string, int) {}
 
 func TestEgressGuardFor(t *testing.T) {
 	t.Parallel()

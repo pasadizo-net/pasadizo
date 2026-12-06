@@ -17,10 +17,15 @@ import (
 	"go4.org/netipx"
 )
 
-var _ adapter.EgressGuard = (*EgressGuard)(nil)
+var (
+	_ adapter.EgressGuard      = (*EgressGuard)(nil)
+	_ adapter.LifecycleService = (*EgressGuard)(nil)
+)
 
 // EgressGuard refuses direct connections to addresses outside the allowed
-// rule sets and prefixes (route.egress_guard), and logs and counts each one.
+// rule sets and prefixes (route.egress_guard), and logs and counts each one:
+// those of direct outbounds, and of DNS servers, NTP and HTTP clients without
+// a detour.
 type EgressGuard struct {
 	router   adapter.Router
 	logger   log.ContextLogger
@@ -28,10 +33,13 @@ type EgressGuard struct {
 	ruleSets []string
 	prefixes *netipx.IPSet
 	excluded map[string]bool
+	// excludedDNS are the DNS servers in exclude_dns_server.
+	excludedDNS map[string]bool
 
 	// sets holds the IP sets of the rule sets, built on the first check and
 	// again whenever one of the rule sets is updated.
 	setsOnce sync.Once
+	setsErr  error
 	sets     atomic.Pointer[[]*netipx.IPSet]
 }
 
@@ -63,13 +71,18 @@ func NewEgressGuard(ctx context.Context, router adapter.Router, logger log.Conte
 	for _, tag := range options.ExcludeOutbound {
 		excluded[tag] = true
 	}
+	excludedDNS := make(map[string]bool, len(options.ExcludeDNSServer))
+	for _, tag := range options.ExcludeDNSServer {
+		excludedDNS[tag] = true
+	}
 	return &EgressGuard{
-		excluded: excluded,
-		router:   router,
-		logger:   logger,
-		registry: metrics.FromContext(ctx),
-		ruleSets: options.RuleSet,
-		prefixes: prefixes,
+		excluded:    excluded,
+		excludedDNS: excludedDNS,
+		router:      router,
+		logger:      logger,
+		registry:    metrics.FromContext(ctx),
+		ruleSets:    options.RuleSet,
+		prefixes:    prefixes,
 	}, nil
 }
 
@@ -77,35 +90,91 @@ func (g *EgressGuard) Guards(outbound string) bool {
 	return !g.excluded[outbound]
 }
 
+func (g *EgressGuard) GuardsDNSServer(tag string) bool {
+	return !g.excludedDNS[tag]
+}
+
+// sharedAddressSpace is the carrier-grade NAT range (RFC 6598).
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
 // alwaysAllowed are the addresses that never leave the local networks.
 func alwaysAllowed(address netip.Addr) bool {
 	return address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() ||
 		address.IsLinkLocalMulticast() || address.IsMulticast() || address.IsUnspecified() ||
 		address == netip.IPv4Unspecified() || address == netip.AddrFrom4([4]byte{255, 255, 255, 255}) ||
-		netip.MustParsePrefix("100.64.0.0/10").Contains(address)
+		sharedAddressSpace.Contains(address)
 }
 
-func (g *EgressGuard) loadSets() {
-	var sets []*netipx.IPSet
+// exactIPSetSource is a rule set that can tell whether its IP CIDR rules are
+// exactly the addresses it matches.
+type exactIPSetSource interface {
+	ExtractExactIPSet() ([]*netipx.IPSet, error)
+}
+
+// loadSets builds the IP sets of the rule sets. A rule set whose addresses
+// cannot be read exactly, such as one with an inverted rule, adds none: the
+// guard fails closed for it, and loadSets returns the error.
+func (g *EgressGuard) loadSets() error {
+	var (
+		sets   []*netipx.IPSet
+		errors []error
+	)
 	for _, tag := range g.ruleSets {
 		ruleSet, loaded := g.router.RuleSet(tag)
 		if !loaded {
 			continue
 		}
-		sets = append(sets, ruleSet.ExtractIPSet()...)
+		source, isSource := ruleSet.(exactIPSetSource)
+		if !isSource {
+			errors = append(errors, E.New("rule-set ", tag, ": its addresses cannot be read exactly"))
+			continue
+		}
+		ruleSetSets, err := source.ExtractExactIPSet()
+		if err != nil {
+			errors = append(errors, E.Cause(err, "rule-set ", tag))
+			continue
+		}
+		sets = append(sets, ruleSetSets...)
 	}
 	g.sets.Store(&sets)
+	return E.Errors(errors...)
 }
 
-func (g *EgressGuard) ruleSetSets() []*netipx.IPSet {
+// watchSets loads the IP sets, and loads them again on each update of a rule
+// set. Only the first call loads; each returns the error of that first load.
+func (g *EgressGuard) watchSets() error {
 	g.setsOnce.Do(func() {
-		g.loadSets()
+		g.setsErr = g.loadSets()
 		for _, tag := range g.ruleSets {
 			if ruleSet, loaded := g.router.RuleSet(tag); loaded {
-				ruleSet.RegisterCallback(func(adapter.RuleSet) { g.loadSets() })
+				ruleSet.RegisterCallback(func(adapter.RuleSet) {
+					if err := g.loadSets(); err != nil {
+						g.logger.Error("allow none of the addresses of an updated rule-set: ", err)
+					}
+				})
 			}
 		}
 	})
+	return g.setsErr
+}
+
+func (g *EgressGuard) Name() string {
+	return "egress-guard"
+}
+
+// Start refuses a rule set that the guard cannot read exactly. It runs after
+// the router started the rule sets, so their content is loaded.
+func (g *EgressGuard) Start(stage adapter.StartStage, _ *adapter.Scope) error {
+	if stage != adapter.StartStateStart {
+		return nil
+	}
+	return g.watchSets()
+}
+
+// ruleSetSets returns the IP sets of the rule sets. An error of the first
+// load fails Start, so it is not logged here.
+func (g *EgressGuard) ruleSetSets() []*netipx.IPSet {
+	_ = g.watchSets()
 	return *g.sets.Load()
 }
 
@@ -129,7 +198,22 @@ func (g *EgressGuard) Check(ctx context.Context, network string, destination net
 		return nil
 	}
 	network = N.NetworkName(network)
-	var outbound, domain string
+	outbound, domain := egressNames(ctx)
+	url := EgressURL(network, destination, domain)
+	g.registry.EgressBlocked(outbound, network, destination, domain, url)
+	// A dial after a DNS lookup lowers its log lines to debug; a refusal
+	// stays a warning.
+	g.logger.WarnContext(log.ContextWithOverrideLevel(ctx, log.LevelWarn), "refused ", network, " connection to ", url, " (", destination, ") through ", outbound)
+	return E.New("egress guard: ", destination, " is not an allowed address for a direct connection")
+}
+
+func (g *EgressGuard) Suppressed(ctx context.Context, network string, count int) {
+	outbound, _ := egressNames(ctx)
+	g.logger.WarnContext(log.ContextWithOverrideLevel(ctx, log.LevelWarn), "refused ", count, " more ", N.NetworkName(network), " packets through ", outbound, " to destinations not logged one by one")
+}
+
+// egressNames returns the outbound and the domain of the connection in ctx.
+func egressNames(ctx context.Context) (outbound string, domain string) {
 	if metadata := adapter.ContextFrom(ctx); metadata != nil {
 		outbound = metadata.Outbound
 		domain = metadata.Domain
@@ -137,12 +221,7 @@ func (g *EgressGuard) Check(ctx context.Context, network string, destination net
 			domain = metadata.Destination.Fqdn
 		}
 	}
-	url := EgressURL(network, destination, domain)
-	g.registry.EgressBlocked(outbound, network, destination, domain, url)
-	// A dial after a DNS lookup lowers its log lines to debug; a refusal
-	// stays a warning.
-	g.logger.WarnContext(log.ContextWithOverrideLevel(ctx, log.LevelWarn), "refused ", network, " connection to ", url, " (", destination, ") through ", outbound)
-	return E.New("egress guard: ", destination, " is not an allowed address for a direct connection")
+	return outbound, domain
 }
 
 // EgressURL names a refused destination the way a person would: the scheme

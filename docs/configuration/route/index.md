@@ -204,27 +204,46 @@ See [Dial Fields](/configuration/shared/dial/#fallback_delay) for details.
 
 !!! question "Pasadizo only"
 
-The addresses that a `direct` outbound may reach. A connection through a `direct` outbound leaves without a tunnel, so a route that sends a destination to `direct` by mistake sends its traffic in the clear. The guard refuses such a connection before its first packet, logs it as a warning and counts it in the [metrics](/configuration/experimental/metrics/#metrics). No guard if empty.
+The addresses that a `direct` outbound, and a DNS server, NTP or an HTTP client without `detour`, may reach. Such a connection leaves without a tunnel, so a route that sends a destination to `direct` by mistake, or a DNS server abroad, sends its traffic in the clear. The guard refuses such a connection before its first packet, logs it as a warning and counts it in the [metrics](/configuration/experimental/metrics/#metrics). No guard if empty.
 
 ```json
 {
   "egress_guard": {
     "rule_set": ["geoip-ir"],
     "ip_cidr": ["77.104.112.0/22"],
-    "exclude_outbound": ["starlink"]
+    "exclude_outbound": ["starlink"],
+    "exclude_dns_server": ["dns-plain"]
   }
 }
 ```
 
 The guard checks the address that the connection really goes to, after DNS: the address of a TCP connection, each destination of a UDP socket, and each ICMP flow. A name that resolves to several addresses is dialed on the allowed ones only, and is refused when none is allowed. Private, loopback, link-local, multicast, broadcast and shared (`100.64.0.0/10`) addresses are always allowed, so the local networks and their DNS servers stay reachable.
 
-Only `direct` outbounds are checked, all of them except those in `exclude_outbound`. A proxy outbound dials its server through a dialer of its own, which the guard does not see, so the server of a tunnel needs no entry here.
+A UDP socket can send to many destinations, so it logs and counts a refused destination once a minute, and at most eight destinations a minute. The refusals past that are summed up in one line at the end of the minute or when the socket closes. The guard keeps no verdict per destination, so an update of a rule-set applies to the sockets that are already open.
+
+The guard checks:
+
+* every `direct` outbound, except those in `exclude_outbound`;
+* every [DNS server](/configuration/dns/server/) without `detour`, except those in `exclude_dns_server`;
+* [NTP](/configuration/ntp/) and every [HTTP client](/configuration/shared/http-client/) without `detour`.
+
+A DNS server, NTP or an HTTP client with `detour` goes through that outbound, and so is checked when the outbound is a checked `direct` one. Its log line and its metrics name it as the outbound: `dns/<tag>`, `ntp`, or `http-client/<tag>`. NTP has no exclusion: point it at a server in the allowed ranges, or give it a `detour`.
+
+A proxy outbound dials its server through a dialer of its own, which the guard does not see, so the server of a tunnel needs no entry here. The guard does not see either:
+
+* a `bypass` rule without `outbound`, whose packets leave by the kernel's route without Pasadizo;
+* the system resolver, which the `local` DNS server uses where Pasadizo does not dial the DNS servers itself (systemd-resolved on Linux, the platform resolver on Apple and Android);
+* endpoints and services that dial on their own, such as WireGuard, Tailscale, the DERP and cloudflared services and the remote end of a `shadowtls` or `reality` handshake.
+
+Block those at the firewall when they must not leave in the clear.
 
 The log line and the `sing_box_egress_guard_recent` metric name the refused destination as a URL: the scheme from the port (`https` for TCP 443, `http` for 80, `quic` for UDP 443, `dns` for 53, `icmp`, else the network and the port), then the domain of the connection, or its address when it had none. The path is never known, because the connection is refused before it sends a request.
 
 ##### rule_set
 
-Tags of [rule-sets](/configuration/rule-set/) whose IP CIDR rules hold the allowed addresses. Other rules of the rule-set, such as domain rules, are ignored. The guard follows each update of the rule-set.
+Tags of [rule-sets](/configuration/rule-set/) whose IP CIDR rules hold the allowed addresses. Domain rules of the rule-set are ignored. The guard follows each update of the rule-set.
+
+The guard reads the `ip_cidr` of each rule as the addresses that the rule matches, so it refuses a rule-set where that is not true: a rule with `invert`, a logical rule other than a plain `or`, and a rule that limits `ip_cidr` with another condition, such as `port`, `network` or a source. Pasadizo does not start with such a rule-set. When an update brings such a rule, the guard logs an error and allows none of the addresses of that rule-set until the next good update.
 
 ##### ip_cidr
 
@@ -233,3 +252,7 @@ Allowed address ranges, besides those of `rule_set`.
 ##### exclude_outbound
 
 Tags of `direct` outbounds that the guard does not check, such as one bound to a tunnel interface (`bind_interface` of a WireGuard or OpenVPN device), whose traffic is encrypted although it is `direct` to Pasadizo. A `direct` outbound that is not named here is checked, so a new one is guarded by default.
+
+##### exclude_dns_server
+
+Tags of DNS servers without `detour` that the guard does not check, such as a server abroad that is asked in the clear on purpose. A DNS server that is not named here is checked, so a new one is guarded by default.

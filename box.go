@@ -259,6 +259,7 @@ func New(options Options) (*Box, error) {
 	}
 	if egressGuard != nil {
 		service.MustRegister[adapter.EgressGuard](ctx, egressGuard)
+		internalServices = append(internalServices, egressGuard)
 	}
 	if needClashAPI || needMetrics || needAPIService || options.PlatformLogWriter != nil {
 		trafficManager := trafficcontrol.NewManager()
@@ -469,7 +470,13 @@ func New(options Options) (*Box, error) {
 				return nil, err
 			}
 		}
-		ntpDialer, err := dialer.New(ctx, ntpOptions.DialerOptions, ntpOptions.ServerIsDomain())
+		ntpDialer, err := dialer.NewWithOptions(dialer.Options{
+			Context:        ctx,
+			Options:        ntpOptions.DialerOptions,
+			RemoteIsDomain: ntpOptions.ServerIsDomain(),
+			GuardEgress:    true,
+			EgressName:     "ntp",
+		})
 		if err != nil {
 			return nil, E.Cause(err, "create NTP service")
 		}

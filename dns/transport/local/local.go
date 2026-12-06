@@ -54,7 +54,7 @@ type Transport struct {
 }
 
 func NewTransport(ctx context.Context, logger log.ContextLogger, tag string, options option.LocalDNSServerOptions) (adapter.DNSTransport, error) {
-	transportDialer, err := dns.NewLocalDialer(ctx, options)
+	transportDialer, err := dns.NewLocalDialer(ctx, tag, options)
 	if err != nil {
 		return nil, err
 	}

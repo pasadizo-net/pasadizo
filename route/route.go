@@ -463,7 +463,14 @@ func (r *Router) PreMatch(metadata adapter.InboundContext, firstPacket []byte) a
 				return r.preMatchFlow(ctx, &metadata, packetDestination, currentRule, action.Outbound)
 			}
 			result := r.preMatchFlow(ctx, &metadata, packetDestination, currentRule, action.Outbound)
-			if result.Action != adapter.PreMatchFlow {
+			switch result.Action {
+			case adapter.PreMatchFlow:
+			case adapter.PreMatchReject, adapter.PreMatchDrop:
+				// The outbound refused the flow, as route.egress_guard does
+				// for an ICMP destination that a direct outbound may not
+				// reach: bypassing it would answer for the destination.
+				return result
+			default:
 				return adapter.PreMatchResult{Action: adapter.PreMatchBypass}
 			}
 			result.Action = adapter.PreMatchBypass

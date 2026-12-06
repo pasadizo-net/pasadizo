@@ -43,7 +43,7 @@ type UDPTransport struct {
 }
 
 func NewUDP(ctx context.Context, logger log.ContextLogger, tag string, options option.RemoteDNSServerOptions) (adapter.DNSTransport, error) {
-	transportDialer, err := dns.NewRemoteDialer(ctx, options)
+	transportDialer, err := dns.NewRemoteDialer(ctx, tag, options)
 	if err != nil {
 		return nil, err
 	}

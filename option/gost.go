@@ -13,6 +13,10 @@ type GostOutboundOptions struct {
 	// Connector is the handler of the gost service: "http" (the default) or
 	// "relay".
 	Connector string `json:"connector,omitempty" enum:"http,relay"`
+	// AllowInsecure accepts a transport that leaves the requests readable on
+	// the path: tcp without tls, kcp with gost's public default key or crypt
+	// none or xor, and icmp without tls.
+	AllowInsecure bool `json:"allow_insecure,omitempty"`
 	OutboundTLSOptionsContainer
 	Mux  *GostMuxOptions  `json:"mux,omitempty"`
 	KCP  *GostKCPOptions  `json:"kcp,omitempty"`

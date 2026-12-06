@@ -178,6 +178,7 @@ func gostOutbound(tag string, port uint16, useTLS bool, username, password, deto
 		ServerOptions: option.ServerOptions{Server: "127.0.0.1", ServerPort: port},
 		Username:      username,
 		Password:      password,
+		AllowInsecure: !useTLS,
 		Mux: &option.GostMuxOptions{
 			KeepAliveInterval: badoption.Duration(time.Second),
 			KeepAliveTimeout:  badoption.Duration(3 * time.Second),
@@ -366,4 +367,47 @@ func TestGostConcurrentDials(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.EqualValues(t, 1, server.sessions.Load())
+}
+
+// A transport that leaves the requests readable on the path is refused
+// unless allow_insecure accepts it.
+func TestGostRefusesInsecureTransport(t *testing.T) {
+	t.Parallel()
+	tlsOptions := option.OutboundTLSOptionsContainer{TLS: &option.OutboundTLSOptions{Enabled: true, ServerName: "node.example"}}
+	for name, options := range map[string]option.GostOutboundOptions{
+		"tcp without tls": {},
+		"kcp default key": {Transport: "kcp"},
+		"kcp public key":  {Transport: "kcp", KCP: &option.GostKCPOptions{Key: "it's a secrect"}},
+		"kcp crypt none":  {Transport: "kcp", KCP: &option.GostKCPOptions{Key: "secret", Crypt: "none"}},
+		"kcp crypt xor":   {Transport: "kcp", KCP: &option.GostKCPOptions{Key: "secret", Crypt: "xor"}},
+	} {
+		options.ServerOptions = option.ServerOptions{Server: "192.0.2.1", ServerPort: 8443}
+		_, err := newBox(t, option.Outbound{Type: C.TypeGost, Tag: "gost", Options: &options})
+		require.ErrorContains(t, err, "set allow_insecure to accept it", name)
+		options.AllowInsecure = true
+		_, err = newBox(t, option.Outbound{Type: C.TypeGost, Tag: "gost", Options: &options})
+		require.NoError(t, err, name)
+	}
+	for name, options := range map[string]option.GostOutboundOptions{
+		"tcp with tls": {OutboundTLSOptionsContainer: tlsOptions},
+		"kcp own key":  {Transport: "kcp", KCP: &option.GostKCPOptions{Key: "secret"}},
+	} {
+		options.ServerOptions = option.ServerOptions{Server: "192.0.2.1", ServerPort: 8443}
+		_, err := newBox(t, option.Outbound{Type: C.TypeGost, Tag: "gost", Options: &options})
+		require.NoError(t, err, name)
+	}
+}
+
+func newBox(t *testing.T, outbounds ...option.Outbound) (*box.Box, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(include.Context(context.Background()))
+	t.Cleanup(cancel)
+	instance, err := box.New(box.Options{
+		Context: ctx,
+		Options: option.Options{Log: &option.LogOptions{Disabled: true}, Outbounds: outbounds},
+	})
+	if err == nil {
+		t.Cleanup(func() { instance.Close() })
+	}
+	return instance, err
 }

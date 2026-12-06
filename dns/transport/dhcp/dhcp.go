@@ -75,7 +75,7 @@ type transportState struct {
 }
 
 func NewTransport(ctx context.Context, logger log.ContextLogger, tag string, options option.DHCPDNSServerOptions) (adapter.DNSTransport, error) {
-	transportDialer, err := dns.NewLocalDialer(ctx, options.LocalDNSServerOptions)
+	transportDialer, err := dns.NewLocalDialer(ctx, tag, options.LocalDNSServerOptions)
 	if err != nil {
 		return nil, err
 	}

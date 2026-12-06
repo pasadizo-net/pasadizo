@@ -17,6 +17,7 @@ icon: material/new-box
   "password": "",
   "transport": "",
   "connector": "",
+  "allow_insecure": false,
   "tls": {},
   "kcp": {
     "key": "",
@@ -123,21 +124,31 @@ The listener of the gost service:
 | `kcp`     | `kcp`. smux runs over a [KCP](https://github.com/xtaci/kcp-go) session over UDP. See [kcp](#kcp).          |
 | `icmp`    | `icmp`. QUIC runs over ICMP echo requests. See [icmp](#icmp).                                               |
 
-The `icmp` transport opens a raw ICMP socket, which needs `CAP_NET_RAW` or root, sends from the address of the default route and ignores the dial fields. `server` must be an IPv4 address. It needs a build with QUIC.
+The `icmp` transport opens a raw ICMP socket, which needs `CAP_NET_RAW` or root. The socket takes the dial fields that apply to a socket, as a `direct` outbound does: `bind_interface`, `routing_mark`, `inet4_bind_address`, `netns`, and the `auto_detect_interface` and `default_mark` of the route, so its echo requests do not loop back into a TUN with `auto_route`. `detour` is refused, because a raw socket cannot go through another outbound. `server` must be an IPv4 address. It needs a build with QUIC.
 
 #### connector
 
 The handler of the gost service: `http` (the default) or `relay`.
 
+#### allow_insecure
+
+Accept a transport that leaves the requests readable or forgeable on the path. Without it, the outbound refuses to start with:
+
+* `transport` `tcp` without `tls` (an `mtcp` listener): the `CONNECT` requests, so the destinations, and the credentials go in the clear;
+* `transport` `kcp` with an empty `key` or gost's default key `it's a secrect`, which is public, or with `crypt` `none` or `xor`;
+* `transport` `icmp` without `tls`: the certificate of the server is not verified, so a machine on the path can read the session.
+
+With it, the outbound starts and logs a warning that names the reason. Use it only where the path is trusted or the traffic is encrypted below the outbound.
+
 #### tls
 
-TLS configuration, see [TLS](/configuration/shared/tls/#outbound). For the `tcp` transport, enable it for an `mtls` listener and leave it disabled for `mtcp`. For the `icmp` transport, it configures QUIC; when it is disabled, the certificate of the server is not verified and the ALPN is `h3` and `quic/v1`, as in gost. The `kcp` transport ignores it.
+TLS configuration, see [TLS](/configuration/shared/tls/#outbound). For the `tcp` transport, enable it for an `mtls` listener and leave it disabled for `mtcp`. For the `icmp` transport, it configures QUIC; when it is disabled, which needs `allow_insecure`, the certificate of the server is not verified and the ALPN is `h3` and `quic/v1`, as in gost. The `kcp` transport ignores it.
 
 gost generates a self-signed certificate when its configuration has none, so set `insecure` or `certificate` for such a server.
 
 #### kcp
 
-The KCP session, for the `kcp` transport. The fields match the `kcp.*` metadata of gost's `kcp` dialer, and empty fields use gost's defaults. `key`, `crypt`, `data_shard`, `parity_shard` and `no_compression` must match the server.
+The KCP session, for the `kcp` transport. The fields match the `kcp.*` metadata of gost's `kcp` dialer, and empty fields use gost's defaults. `key`, `crypt`, `data_shard`, `parity_shard` and `no_compression` must match the server. Set `key`: the default needs `allow_insecure`, and so do the crypts `none` and `xor`.
 
 | Field            | gost metadata    | Default            |
 |------------------|------------------|--------------------|

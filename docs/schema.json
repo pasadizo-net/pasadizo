@@ -3536,6 +3536,21 @@
               }
             }
           ]
+        },
+        "exclude_dns_server": {
+          "anyOf": [
+            {
+              "type": "string",
+              "x-tag-reference": "dns_server"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "x-tag-reference": "dns_server"
+              }
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -5226,6 +5241,9 @@
             },
             "on_demand": {
               "type": "boolean"
+            },
+            "noise": {
+              "$ref": "#/$defs/WireGuardNoiseOptions"
             },
             "detour": {
               "type": "string",
@@ -12389,6 +12407,9 @@
                 "relay"
               ]
             },
+            "allow_insecure": {
+              "type": "boolean"
+            },
             "tls": {
               "$ref": "#/$defs/OutboundTLSOptions"
             },
@@ -19035,6 +19056,37 @@
         },
         "alterId": {
           "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "WireGuardNoiseOptions": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "min_size": {
+          "type": "integer"
+        },
+        "max_size": {
+          "type": "integer"
+        },
+        "delay": {
+          "$ref": "#/$defs/Duration"
+        },
+        "packets": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
         }
       },
       "additionalProperties": false

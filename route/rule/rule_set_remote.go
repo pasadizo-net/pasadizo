@@ -146,6 +146,10 @@ func (s *RemoteRuleSet) ExtractIPSet() []*netipx.IPSet {
 	return common.FlatMap(s.content.Load().rules, extractIPSetFromRule)
 }
 
+func (s *RemoteRuleSet) ExtractExactIPSet() ([]*netipx.IPSet, error) {
+	return extractExactIPSet(s.content.Load().rules)
+}
+
 func (s *RemoteRuleSet) IncRef() {
 	s.refs.Add(1)
 }

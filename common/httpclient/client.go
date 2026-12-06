@@ -14,6 +14,14 @@ import (
 	N "github.com/sagernet/sing/common/network"
 )
 
+// egressName names an HTTP client in a refusal of route.egress_guard.
+func egressName(tag string) string {
+	if tag == "" {
+		return "http-client"
+	}
+	return "http-client/" + tag
+}
+
 func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, options option.HTTPClientOptions) (*ManagedTransport, error) {
 	rawDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:                 ctx,
@@ -24,6 +32,8 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 		NewDialer:               options.ResolveOnDetour,
 		DisableEmptyDirectCheck: options.DisableEmptyDirectCheck,
 		DefaultOutbound:         options.DefaultOutbound,
+		GuardEgress:             true,
+		EgressName:              egressName(tag),
 	})
 	if err != nil {
 		return nil, err
