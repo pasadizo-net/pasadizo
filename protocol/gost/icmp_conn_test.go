@@ -56,3 +56,90 @@ func TestICMPClientConn(t *testing.T) {
 	require.Equal(t, payload, buffer[:n])
 	require.Equal(t, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4242}, addr)
 }
+
+// capturingConn keeps the last packet written to it.
+type capturingConn struct {
+	net.PacketConn
+	packet []byte
+}
+
+func (c *capturingConn) WriteTo(packet []byte, _ net.Addr) (int, error) {
+	c.packet = append(c.packet[:0], packet...)
+	return len(packet), nil
+}
+
+// The echo request built by hand is the one x/net/icmp marshals, checksum
+// included.
+func TestICMPClientConnWritesEcho(t *testing.T) {
+	capture := &capturingConn{}
+	conn := newICMPClientConn(capture, 4242)
+	for _, payload := range [][]byte{[]byte("odd quic datagram"), []byte("even datagram!"), nil} {
+		_, err := conn.WriteTo(payload, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4242})
+		require.NoError(t, err)
+		data := make([]byte, icmpHeaderLen+len(payload))
+		binary.BigEndian.PutUint32(data, icmpMagic)
+		binary.BigEndian.PutUint16(data[8:], uint16(len(payload)))
+		copy(data[icmpHeaderLen:], payload)
+		expected, err := (&icmp.Message{Type: ipv4.ICMPTypeEcho, Body: &icmp.Echo{
+			ID: 4242, Seq: int(conn.sequence.Load()), Data: data,
+		}}).Marshal(nil)
+		require.NoError(t, err)
+		require.Equal(t, expected, capture.packet)
+	}
+}
+
+// replayConn returns the same packets over and over, as a busy raw socket
+// that sees other ICMP traffic of the host besides the session's replies.
+type replayConn struct {
+	net.PacketConn
+	packets [][]byte
+	next    int
+	addr    net.Addr
+}
+
+func (c *replayConn) ReadFrom(p []byte) (int, net.Addr, error) {
+	packet := c.packets[c.next%len(c.packets)]
+	c.next++
+	return copy(p, packet), c.addr, nil
+}
+
+func ackedReply(t testing.TB, id int, payload []byte) []byte {
+	t.Helper()
+	data := make([]byte, icmpHeaderLen+len(payload))
+	binary.BigEndian.PutUint32(data, icmpMagic)
+	binary.BigEndian.PutUint16(data[4:], icmpFlagAck)
+	binary.BigEndian.PutUint16(data[8:], uint16(len(payload)))
+	copy(data[icmpHeaderLen:], payload)
+	packet, err := (&icmp.Message{Type: ipv4.ICMPTypeEchoReply, Body: &icmp.Echo{ID: id, Seq: 1, Data: data}}).Marshal(nil)
+	require.NoError(t, err)
+	return packet
+}
+
+func TestICMPClientConnSkipsOtherICMP(t *testing.T) {
+	unreachable, err := (&icmp.Message{Type: ipv4.ICMPTypeDestinationUnreachable, Body: &icmp.DstUnreach{Data: make([]byte, 28)}}).Marshal(nil)
+	require.NoError(t, err)
+	payload := []byte("quic datagram")
+	conn := newICMPClientConn(&replayConn{
+		packets: [][]byte{unreachable, {0, 0}, ackedReply(t, 4242, payload)},
+		addr:    &net.IPAddr{IP: net.IPv4(192, 0, 2, 1)},
+	}, 4242)
+	buffer := make([]byte, 1500)
+	for range 2 {
+		n, addr, err := conn.ReadFrom(buffer)
+		require.NoError(t, err)
+		require.Equal(t, payload, buffer[:n])
+		require.Equal(t, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 4242}, addr)
+	}
+}
+
+func BenchmarkICMPClientConnReadFrom(b *testing.B) {
+	conn := newICMPClientConn(&replayConn{
+		packets: [][]byte{ackedReply(b, 4242, make([]byte, 1200))},
+		addr:    &net.IPAddr{IP: net.IPv4(192, 0, 2, 1)},
+	}, 4242)
+	buffer := make([]byte, 1500)
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _, _ = conn.ReadFrom(buffer)
+	}
+}
