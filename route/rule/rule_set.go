@@ -44,6 +44,46 @@ func extractIPSetFromRule(rawRule adapter.HeadlessRule) []*netipx.IPSet {
 	}
 }
 
+// extractExactIPSetFromRule returns the IP sets of the destination ip_cidr
+// items of a rule, and an error when those sets are not the addresses the rule
+// matches: an inverted rule, a logical rule other than a plain or, or ip_cidr
+// limited by another condition, such as a port, a network or a source. Domain
+// items are left out: they match apart from ip_cidr.
+func extractExactIPSetFromRule(rawRule adapter.HeadlessRule) ([]*netipx.IPSet, error) {
+	switch rule := rawRule.(type) {
+	case *DefaultHeadlessRule:
+		if rule.invert {
+			return nil, E.New("inverted rule: ", rule)
+		}
+		if len(rule.destinationIPCIDRItems) == 0 {
+			return nil, nil
+		}
+		if len(rule.items) > 0 || len(rule.sourceAddressItems) > 0 || len(rule.sourcePortItems) > 0 || len(rule.destinationPortItems) > 0 || rule.ruleSetItem != nil {
+			return nil, E.New("ip_cidr with another condition: ", rule)
+		}
+		return extractIPSetFromRule(rule), nil
+	case *LogicalHeadlessRule:
+		if rule.invert || rule.mode != C.LogicalTypeOr {
+			return nil, E.New("logical rule other than a plain or: ", rule)
+		}
+		return extractExactIPSet(rule.rules)
+	default:
+		return nil, E.New("unexpected rule type: ", rawRule)
+	}
+}
+
+func extractExactIPSet(rules []adapter.HeadlessRule) ([]*netipx.IPSet, error) {
+	var sets []*netipx.IPSet
+	for _, rule := range rules {
+		ruleSets, err := extractExactIPSetFromRule(rule)
+		if err != nil {
+			return nil, err
+		}
+		sets = append(sets, ruleSets...)
+	}
+	return sets, nil
+}
+
 func HasHeadlessRule(rules []option.HeadlessRule, cond func(rule option.DefaultHeadlessRule) bool) bool {
 	for _, rule := range rules {
 		switch rule.Type {

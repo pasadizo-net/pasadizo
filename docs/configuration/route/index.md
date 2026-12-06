@@ -226,7 +226,9 @@ The log line and the `sing_box_egress_guard_recent` metric name the refused dest
 
 ##### rule_set
 
-Tags of [rule-sets](/configuration/rule-set/) whose IP CIDR rules hold the allowed addresses. Other rules of the rule-set, such as domain rules, are ignored. The guard follows each update of the rule-set.
+Tags of [rule-sets](/configuration/rule-set/) whose IP CIDR rules hold the allowed addresses. Domain rules of the rule-set are ignored. The guard follows each update of the rule-set.
+
+The guard reads the `ip_cidr` of each rule as the addresses that the rule matches, so it refuses a rule-set where that is not true: a rule with `invert`, a logical rule other than a plain `or`, and a rule that limits `ip_cidr` with another condition, such as `port`, `network` or a source. Pasadizo does not start with such a rule-set. When an update brings such a rule, the guard logs an error and allows none of the addresses of that rule-set until the next good update.
 
 ##### ip_cidr
 

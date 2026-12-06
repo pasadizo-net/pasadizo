@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"testing"
 
@@ -11,9 +12,11 @@ import (
 	"github.com/pasadizo-net/pasadizo/option"
 	"github.com/sagernet/sing/common/json/badoption"
 	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
+	"go4.org/netipx"
 )
 
 func TestNewEgressGuardWithoutOptions(t *testing.T) {
@@ -119,4 +122,81 @@ func BenchmarkEgressGuardAllowed(b *testing.B) {
 	for i := 0; b.Loop(); i++ {
 		guard.Allowed(addresses[i%2])
 	}
+}
+
+// exactRuleSet is a rule set whose addresses the guard reads with
+// ExtractExactIPSet.
+type exactRuleSet struct {
+	adapter.RuleSet
+	sets     []*netipx.IPSet
+	err      error
+	callback adapter.RuleSetUpdateCallback
+}
+
+func (s *exactRuleSet) IncRef() {}
+
+func (s *exactRuleSet) RegisterCallback(callback adapter.RuleSetUpdateCallback) *list.Element[adapter.RuleSetUpdateCallback] {
+	s.callback = callback
+	return nil
+}
+
+func (s *exactRuleSet) ExtractExactIPSet() ([]*netipx.IPSet, error) {
+	return s.sets, s.err
+}
+
+type ruleSetRouter struct {
+	adapter.Router
+	ruleSets map[string]adapter.RuleSet
+}
+
+func (r ruleSetRouter) RuleSet(tag string) (adapter.RuleSet, bool) {
+	ruleSet, loaded := r.ruleSets[tag]
+	return ruleSet, loaded
+}
+
+func ipSet(t *testing.T, prefix string) *netipx.IPSet {
+	t.Helper()
+	var builder netipx.IPSetBuilder
+	builder.AddPrefix(netip.MustParsePrefix(prefix))
+	set, err := builder.IPSet()
+	require.NoError(t, err)
+	return set
+}
+
+// A rule set whose IP CIDR rules are not exactly its addresses, such as one
+// with an inverted rule, fails the start and allows none of its addresses
+// after an update.
+func TestEgressGuardRefusesInexactRuleSet(t *testing.T) {
+	t.Parallel()
+	ruleSet := &exactRuleSet{err: errors.New("inverted rule")}
+	router := ruleSetRouter{ruleSets: map[string]adapter.RuleSet{"geoip-ir": ruleSet}}
+	guard, err := NewEgressGuard(context.Background(), router, log.NewNOPFactory().NewLogger("egress-guard"), &option.EgressGuardOptions{
+		RuleSet: []string{"geoip-ir"},
+	})
+	require.NoError(t, err)
+	require.ErrorContains(t, guard.Start(adapter.StartStateStart, nil), "rule-set geoip-ir: inverted rule")
+	require.False(t, guard.Allowed(netip.MustParseAddr("2.144.0.1")))
+
+	ruleSet.sets, ruleSet.err = []*netipx.IPSet{ipSet(t, "2.144.0.0/14")}, nil
+	ruleSet.callback(ruleSet)
+	require.True(t, guard.Allowed(netip.MustParseAddr("2.144.0.1")))
+
+	ruleSet.err = errors.New("inverted rule")
+	ruleSet.callback(ruleSet)
+	require.False(t, guard.Allowed(netip.MustParseAddr("2.144.0.1")))
+}
+
+func TestEgressGuardStartsWithExactRuleSet(t *testing.T) {
+	t.Parallel()
+	ruleSet := &exactRuleSet{sets: []*netipx.IPSet{ipSet(t, "2.144.0.0/14")}}
+	router := ruleSetRouter{ruleSets: map[string]adapter.RuleSet{"geoip-ir": ruleSet}}
+	guard, err := NewEgressGuard(context.Background(), router, log.NewNOPFactory().NewLogger("egress-guard"), &option.EgressGuardOptions{
+		RuleSet: []string{"geoip-ir"},
+		IPCIDR:  []netip.Prefix{netip.MustParsePrefix("77.104.112.0/22")},
+	})
+	require.NoError(t, err)
+	require.NoError(t, guard.Start(adapter.StartStateStart, nil))
+	require.True(t, guard.Allowed(netip.MustParseAddr("2.144.0.1")))
+	require.True(t, guard.Allowed(netip.MustParseAddr("77.104.113.1")))
+	require.False(t, guard.Allowed(netip.MustParseAddr("1.1.1.1")))
 }

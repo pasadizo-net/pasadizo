@@ -259,6 +259,7 @@ func New(options Options) (*Box, error) {
 	}
 	if egressGuard != nil {
 		service.MustRegister[adapter.EgressGuard](ctx, egressGuard)
+		internalServices = append(internalServices, egressGuard)
 	}
 	if needClashAPI || needMetrics || needAPIService || options.PlatformLogWriter != nil {
 		trafficManager := trafficcontrol.NewManager()

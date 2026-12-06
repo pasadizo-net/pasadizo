@@ -17,7 +17,10 @@ import (
 	"go4.org/netipx"
 )
 
-var _ adapter.EgressGuard = (*EgressGuard)(nil)
+var (
+	_ adapter.EgressGuard      = (*EgressGuard)(nil)
+	_ adapter.LifecycleService = (*EgressGuard)(nil)
+)
 
 // EgressGuard refuses direct connections to addresses outside the allowed
 // rule sets and prefixes (route.egress_guard), and logs and counts each one.
@@ -32,6 +35,7 @@ type EgressGuard struct {
 	// sets holds the IP sets of the rule sets, built on the first check and
 	// again whenever one of the rule sets is updated.
 	setsOnce sync.Once
+	setsErr  error
 	sets     atomic.Pointer[[]*netipx.IPSet]
 }
 
@@ -88,27 +92,76 @@ func alwaysAllowed(address netip.Addr) bool {
 		sharedAddressSpace.Contains(address)
 }
 
-func (g *EgressGuard) loadSets() {
-	var sets []*netipx.IPSet
+// exactIPSetSource is a rule set that can tell whether its IP CIDR rules are
+// exactly the addresses it matches.
+type exactIPSetSource interface {
+	ExtractExactIPSet() ([]*netipx.IPSet, error)
+}
+
+// loadSets builds the IP sets of the rule sets. A rule set whose addresses
+// cannot be read exactly, such as one with an inverted rule, adds none: the
+// guard fails closed for it, and loadSets returns the error.
+func (g *EgressGuard) loadSets() error {
+	var (
+		sets   []*netipx.IPSet
+		errors []error
+	)
 	for _, tag := range g.ruleSets {
 		ruleSet, loaded := g.router.RuleSet(tag)
 		if !loaded {
 			continue
 		}
-		sets = append(sets, ruleSet.ExtractIPSet()...)
+		source, isSource := ruleSet.(exactIPSetSource)
+		if !isSource {
+			errors = append(errors, E.New("rule-set ", tag, ": its addresses cannot be read exactly"))
+			continue
+		}
+		ruleSetSets, err := source.ExtractExactIPSet()
+		if err != nil {
+			errors = append(errors, E.Cause(err, "rule-set ", tag))
+			continue
+		}
+		sets = append(sets, ruleSetSets...)
 	}
 	g.sets.Store(&sets)
+	return E.Errors(errors...)
 }
 
-func (g *EgressGuard) ruleSetSets() []*netipx.IPSet {
+// watchSets loads the IP sets, and loads them again on each update of a rule
+// set. Only the first call loads; each returns the error of that first load.
+func (g *EgressGuard) watchSets() error {
 	g.setsOnce.Do(func() {
-		g.loadSets()
+		g.setsErr = g.loadSets()
 		for _, tag := range g.ruleSets {
 			if ruleSet, loaded := g.router.RuleSet(tag); loaded {
-				ruleSet.RegisterCallback(func(adapter.RuleSet) { g.loadSets() })
+				ruleSet.RegisterCallback(func(adapter.RuleSet) {
+					if err := g.loadSets(); err != nil {
+						g.logger.Error("allow none of the addresses of an updated rule-set: ", err)
+					}
+				})
 			}
 		}
 	})
+	return g.setsErr
+}
+
+func (g *EgressGuard) Name() string {
+	return "egress-guard"
+}
+
+// Start refuses a rule set that the guard cannot read exactly. It runs after
+// the router started the rule sets, so their content is loaded.
+func (g *EgressGuard) Start(stage adapter.StartStage, _ *adapter.Scope) error {
+	if stage != adapter.StartStateStart {
+		return nil
+	}
+	return g.watchSets()
+}
+
+// ruleSetSets returns the IP sets of the rule sets. An error of the first
+// load fails Start, so it is not logged here.
+func (g *EgressGuard) ruleSetSets() []*netipx.IPSet {
+	_ = g.watchSets()
 	return *g.sets.Load()
 }
 
