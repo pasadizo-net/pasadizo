@@ -150,7 +150,9 @@ Over HTTP/2, the request is a plain `CONNECT` that names `cf-connect-ip` in the 
 
 Requires HTTP/2 or HTTP/3. With `version` 3 or unset, the client falls back to HTTP/2 when HTTP/3 is unavailable, unless `disable_version_fallback` is set. It never falls back to HTTP/1.
 
-The device must be registered with WARP first.
+The device must be registered with WARP first. `pasadizo tools warp register` registers one and prints this endpoint, ready to use; add `-o <tag>` to reach the WARP API through an outbound of the configuration. It prints the device ID and token on standard error.
+
+To register by hand instead:
 Use the enrolled key and its certificate as `client_key` and `client_certificate`, and pin the endpoint key with `certificate_public_key_sha256` in [TLS](/configuration/shared/tls/#outbound).
 Set `address` to the addresses given at registration, `path` to `/` and the `Host` header to `cloudflareaccess.com`.
 

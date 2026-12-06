@@ -139,7 +139,9 @@ CONNECT-IP 请求使用 `cf-connect-ip` 协议而不是 `connect-ip`，并且 HT
 
 需要 HTTP/2 或 HTTP/3。当 `version` 为 3 或未设置时，如果 HTTP/3 不可用，客户端会回退到 HTTP/2，除非设置了 `disable_version_fallback`。永远不会回退到 HTTP/1。
 
-设备需要先在 WARP 注册。
+设备需要先在 WARP 注册。`pasadizo tools warp register` 会注册一个设备并输出可直接使用的此 endpoint；加上 `-o <tag>` 可通过配置中的出站访问 WARP API。设备 ID 和令牌输出到标准错误。
+
+如需手动注册：
 在 [TLS](/zh/configuration/shared/tls/#出站) 中将注册的密钥及其证书用作 `client_key` 和 `client_certificate`，并使用 `certificate_public_key_sha256` 固定端点公钥。
 将 `address` 设置为注册时获得的地址，`path` 设置为 `/`，`Host` 请求头设置为 `cloudflareaccess.com`。
 

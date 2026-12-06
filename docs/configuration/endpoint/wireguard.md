@@ -125,6 +125,8 @@ Disabled by default.
 
 WireGuard reserved field bytes.
 
+`pasadizo tools warp register --tunnel wireguard` registers a Cloudflare WARP device and prints a WireGuard endpoint for it, with the device's reserved bytes.
+
 #### workers
 
 WireGuard worker count.
