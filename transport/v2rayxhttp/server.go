@@ -40,19 +40,36 @@ type Server struct {
 	headers     http.Header
 	noSSEHeader bool
 	sessionTTL  time.Duration
-	closed      chan struct{}
-	closeOnce   sync.Once
+	// postTimeout is the longest wait for the next bytes of a POST body.
+	postTimeout time.Duration
+	// The limits of the sessions that have POST requests but no GET request:
+	// no inner protocol has checked their bytes yet.
+	maxUnconnectedSessions int
+	maxUnconnectedBytes    int
+	closed                 chan struct{}
+	closeOnce              sync.Once
 
 	access   sync.Mutex
 	sessions map[string]*serverSession
+	// unconnected and unconnectedBytes count the sessions without a GET
+	// request and the bytes of the posts they hold.
+	unconnected      int
+	unconnectedBytes int
 }
 
 type serverSession struct {
 	queue *uploadQueue
-	// connected and expire are guarded by Server.access.
-	connected bool
-	expire    *time.Timer
+	// connected, unconnectedBytes and expire are guarded by Server.access.
+	connected        bool
+	unconnectedBytes int
+	expire           *time.Timer
 }
+
+var (
+	errSessionConnected        = E.New("session is already connected")
+	errTooManySessions         = E.New("too many sessions without a GET request")
+	errTooManyUnconnectedBytes = E.New("too many bytes buffered in sessions without a GET request")
+)
 
 func NewServer(ctx context.Context, logger logger.ContextLogger, options option.V2RayXHTTPOptions, tlsConfig tls.ServerConfig, handler adapter.V2RayServerTransportHandler) (*Server, error) {
 	config, err := newConfig(options)
@@ -69,8 +86,12 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 		headers:     options.Headers.Build(),
 		noSSEHeader: options.NoSSEHeader,
 		sessionTTL:  sessionTTL,
-		closed:      make(chan struct{}),
-		sessions:    make(map[string]*serverSession),
+		postTimeout: C.TCPTimeout,
+
+		maxUnconnectedSessions: maxUnconnectedSessions,
+		maxUnconnectedBytes:    maxUnconnectedBytes,
+		closed:                 make(chan struct{}),
+		sessions:               make(map[string]*serverSession),
 	}
 	// A CDN or a reverse proxy can send HTTP/1.1 or HTTP/2 without TLS to the
 	// origin, and a TLS connection of sing is not a *tls.Conn, so net/http
@@ -82,8 +103,11 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 	server.httpServer = &http.Server{
 		Handler:           server,
 		ReadHeaderTimeout: C.TCPTimeout,
-		MaxHeaderBytes:    http.DefaultMaxHeaderBytes,
-		Protocols:         protocols,
+		// No ReadTimeout: on HTTP/1.1 it would also end the streaming GET
+		// requests. serveUpload sets the deadline of each POST body.
+		IdleTimeout:    idleConnTimeout,
+		MaxHeaderBytes: http.DefaultMaxHeaderBytes,
+		Protocols:      protocols,
 		BaseContext: func(net.Listener) context.Context {
 			return ctx
 		},
@@ -130,9 +154,9 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 }
 
-// loadSession returns the session with this id and creates it when there is
-// none: the first POST of a session can arrive before its GET.
-func (s *Server) loadSession(sessionID string) (*serverSession, error) {
+// uploadSession returns the session with this id and creates it when there
+// is none: the first POST of a session can arrive before its GET.
+func (s *Server) uploadSession(sessionID string) (*serverSession, error) {
 	s.access.Lock()
 	defer s.access.Unlock()
 	select {
@@ -144,14 +168,45 @@ func (s *Server) loadSession(sessionID string) (*serverSession, error) {
 	if loaded {
 		return session, nil
 	}
-	session = &serverSession{
+	if s.unconnected >= s.maxUnconnectedSessions {
+		return nil, errTooManySessions
+	}
+	return s.newSessionLocked(sessionID), nil
+}
+
+// downloadSession returns the session with this id, created when there is
+// none, and marks it connected.
+func (s *Server) downloadSession(sessionID string) (*serverSession, error) {
+	s.access.Lock()
+	defer s.access.Unlock()
+	select {
+	case <-s.closed:
+		return nil, net.ErrClosed
+	default:
+	}
+	session, loaded := s.sessions[sessionID]
+	if !loaded {
+		session = s.newSessionLocked(sessionID)
+	}
+	if session.connected {
+		return nil, errSessionConnected
+	}
+	session.connected = true
+	s.unconnected--
+	s.unconnectedBytes -= session.unconnectedBytes
+	session.unconnectedBytes = 0
+	return session, nil
+}
+
+func (s *Server) newSessionLocked(sessionID string) *serverSession {
+	session := &serverSession{
 		queue: newUploadQueue(s.config.maxBufferedPosts),
 	}
 	session.expire = time.AfterFunc(s.sessionTTL, func() {
 		s.access.Lock()
 		expired := !session.connected && s.sessions[sessionID] == session
 		if expired {
-			delete(s.sessions, sessionID)
+			s.deleteSessionLocked(sessionID, session)
 		}
 		s.access.Unlock()
 		if expired {
@@ -159,14 +214,43 @@ func (s *Server) loadSession(sessionID string) (*serverSession, error) {
 		}
 	})
 	s.sessions[sessionID] = session
-	return session, nil
+	s.unconnected++
+	return session
+}
+
+func (s *Server) deleteSessionLocked(sessionID string, session *serverSession) {
+	if s.sessions[sessionID] != session {
+		return
+	}
+	delete(s.sessions, sessionID)
+	if !session.connected {
+		s.unconnected--
+		s.unconnectedBytes -= session.unconnectedBytes
+		session.unconnectedBytes = 0
+	}
+}
+
+// chargeUpload counts the bytes of a post against the limit of the sessions
+// without a GET request. A connected session is not limited here: its reader
+// is the inner protocol, which checks the bytes and drains the queue.
+func (s *Server) chargeUpload(sessionID string, session *serverSession, size int) error {
+	s.access.Lock()
+	defer s.access.Unlock()
+	if session.connected || s.sessions[sessionID] != session {
+		// A session that is gone fails in push.
+		return nil
+	}
+	if s.unconnectedBytes+size > s.maxUnconnectedBytes {
+		return errTooManyUnconnectedBytes
+	}
+	s.unconnectedBytes += size
+	session.unconnectedBytes += size
+	return nil
 }
 
 func (s *Server) removeSession(sessionID string, session *serverSession, err error) {
 	s.access.Lock()
-	if s.sessions[sessionID] == session {
-		delete(s.sessions, sessionID)
-	}
+	s.deleteSessionLocked(sessionID, session)
 	s.access.Unlock()
 	session.expire.Stop()
 	session.queue.close(err)
@@ -183,8 +267,11 @@ func (s *Server) serveUpload(writer http.ResponseWriter, request *http.Request, 
 		s.invalidRequest(writer, request, http.StatusRequestEntityTooLarge, E.New("request body too large: ", request.ContentLength))
 		return
 	}
-	session, err := s.loadSession(sessionID)
-	if err != nil {
+	session, err := s.uploadSession(sessionID)
+	if err == errTooManySessions {
+		s.invalidRequest(writer, request, http.StatusServiceUnavailable, err)
+		return
+	} else if err != nil {
 		s.invalidRequest(writer, request, http.StatusInternalServerError, err)
 		return
 	}
@@ -196,19 +283,18 @@ func (s *Server) serveUpload(writer http.ResponseWriter, request *http.Request, 
 		s.invalidRequest(writer, request, http.StatusInternalServerError, E.Cause(err, "upload ", seq))
 		return
 	}
-	var payload []byte
-	if request.ContentLength > 0 {
-		payload = make([]byte, request.ContentLength)
-		_, err = io.ReadFull(request.Body, payload)
-	} else {
-		payload, err = io.ReadAll(io.LimitReader(request.Body, maxBytes+1))
-	}
+	payload, err := s.readPost(writer, request, maxBytes)
 	if err != nil {
 		s.invalidRequest(writer, request, http.StatusBadRequest, E.Cause(err, "read request"))
 		return
 	}
 	if int64(len(payload)) > maxBytes {
 		s.invalidRequest(writer, request, http.StatusRequestEntityTooLarge, E.New("request body too large"))
+		return
+	}
+	err = s.chargeUpload(sessionID, session, len(payload))
+	if err != nil {
+		s.invalidRequest(writer, request, http.StatusServiceUnavailable, err)
 		return
 	}
 	err = session.queue.push(seq, payload)
@@ -220,18 +306,47 @@ func (s *Server) serveUpload(writer http.ResponseWriter, request *http.Request, 
 	writer.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) serveDownload(writer http.ResponseWriter, request *http.Request, sessionID string) {
-	session, err := s.loadSession(sessionID)
+// readPost reads a POST body as its bytes arrive, at most maxBytes+1 of them.
+// The declared Content-Length does not size the buffer: a peer that declares a
+// large body and sends nothing must not make the server allocate it. The read
+// fails when no bytes arrive for postTimeout.
+func (s *Server) readPost(writer http.ResponseWriter, request *http.Request, maxBytes int64) ([]byte, error) {
+	controller := http.NewResponseController(writer)
+	payload, err := io.ReadAll(io.LimitReader(&postReader{
+		body:       request.Body,
+		controller: controller,
+		timeout:    s.postTimeout,
+	}, maxBytes+1))
 	if err != nil {
-		s.invalidRequest(writer, request, http.StatusInternalServerError, err)
-		return
+		// The deadline stays: net/http reads the rest of a short body before
+		// it answers, which must not wait for a peer that stopped sending.
+		return nil, err
 	}
-	s.access.Lock()
-	connected := session.connected
-	session.connected = true
-	s.access.Unlock()
-	if connected {
-		s.invalidRequest(writer, request, http.StatusConflict, E.New("session is already connected"))
+	return payload, controller.SetReadDeadline(time.Time{})
+}
+
+// postReader moves the read deadline of a request forward before each read.
+type postReader struct {
+	body       io.Reader
+	controller *http.ResponseController
+	timeout    time.Duration
+}
+
+func (r *postReader) Read(p []byte) (int, error) {
+	err := r.controller.SetReadDeadline(time.Now().Add(r.timeout))
+	if err != nil {
+		return 0, err
+	}
+	return r.body.Read(p)
+}
+
+func (s *Server) serveDownload(writer http.ResponseWriter, request *http.Request, sessionID string) {
+	session, err := s.downloadSession(sessionID)
+	if err == errSessionConnected {
+		s.invalidRequest(writer, request, http.StatusConflict, err)
+		return
+	} else if err != nil {
+		s.invalidRequest(writer, request, http.StatusInternalServerError, err)
 		return
 	}
 	session.expire.Stop()
@@ -309,6 +424,8 @@ func (s *Server) Close() error {
 		close(s.closed)
 		sessions := s.sessions
 		s.sessions = make(map[string]*serverSession)
+		s.unconnected = 0
+		s.unconnectedBytes = 0
 		s.access.Unlock()
 		for _, session := range sessions {
 			session.expire.Stop()

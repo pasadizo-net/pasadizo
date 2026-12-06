@@ -1,6 +1,7 @@
 package v2rayxhttp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -729,6 +730,132 @@ func TestSessionExpiry(t *testing.T) {
 	require.NoError(t, env.client.post(ctx, "orphan", 0, []byte("data")))
 	require.Equal(t, 1, env.sessionCount())
 	require.Eventually(t, func() bool { return env.sessionCount() == 0 }, 5*time.Second, 10*time.Millisecond)
+}
+
+// rawPost sends the headers of a POST that declares contentLength bytes, then
+// body, over a new HTTP/1.1 connection, and returns the connection.
+func rawPost(t *testing.T, env *testEnv, sessionID string, contentLength int, body string) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", env.client.requestURL.Host)
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+	_, err = io.WriteString(conn, "POST /"+sessionID+"/0 HTTP/1.1\r\n"+
+		"Host: "+env.client.host+"\r\n"+
+		"Referer: "+env.client.referer+env.client.config.newPadding()+"\r\n"+
+		"Content-Length: "+strconv.Itoa(contentLength)+"\r\n\r\n"+body)
+	require.NoError(t, err)
+	return conn
+}
+
+func readStatus(t *testing.T, conn net.Conn) int {
+	t.Helper()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	response.Body.Close()
+	return response.StatusCode
+}
+
+// TestPostNotSizedFromContentLength declares a body of the largest size and
+// sends a few bytes of it: the server must not allocate the declared size.
+func TestPostNotSizedFromContentLength(t *testing.T) {
+	checkGoroutines(t)
+	env := newTestEnv(t, testEnvOptions{})
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	conn := rawPost(t, env, "declared", defaultMaxEachPostBytes, "data")
+	require.NoError(t, conn.(*net.TCPConn).CloseWrite())
+	require.Equal(t, http.StatusBadRequest, readStatus(t, conn))
+	runtime.ReadMemStats(&after)
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(defaultMaxEachPostBytes/2))
+}
+
+// TestStalledPost sends a POST body slower than the server waits for it, then
+// one that keeps sending.
+func TestStalledPost(t *testing.T) {
+	checkGoroutines(t)
+	env := newTestEnv(t, testEnvOptions{})
+	env.server.postTimeout = 200 * time.Millisecond
+	conn := rawPost(t, env, "stalled", 100, "data")
+	require.Equal(t, http.StatusBadRequest, readStatus(t, conn))
+
+	// The timeout is between two reads, not for the whole body.
+	conn = rawPost(t, env, "trickle", 6, "")
+	for range 6 {
+		time.Sleep(100 * time.Millisecond)
+		_, err := io.WriteString(conn, "d")
+		require.NoError(t, err)
+	}
+	require.Equal(t, http.StatusOK, readStatus(t, conn))
+}
+
+// TestUnconnectedSessionLimits fills the limits of the sessions that have
+// posts but no GET request.
+func TestUnconnectedSessionLimits(t *testing.T) {
+	checkGoroutines(t)
+	env := newTestEnv(t, testEnvOptions{})
+	env.server.maxUnconnectedSessions = 2
+	env.server.maxUnconnectedBytes = 10
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	data := []byte("data")
+	require.NoError(t, env.client.post(ctx, "a", 0, data))
+	require.NoError(t, env.client.post(ctx, "b", 0, data))
+	require.ErrorContains(t, env.client.post(ctx, "c", 0, data), "503")
+	require.ErrorContains(t, env.client.post(ctx, "a", 1, data), "503")
+
+	// A GET request connects a session and frees its share of the limits.
+	request, err := env.client.newRequest(ctx, http.MethodGet, "a", "", nil)
+	require.NoError(t, err)
+	response, err := env.client.transport.Load().RoundTrip(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	serverConn := env.handler.accept(t)
+	defer serverConn.Close()
+	require.NoError(t, env.client.post(ctx, "a", 1, data))
+	require.NoError(t, env.client.post(ctx, "b", 1, data))
+	require.NoError(t, env.client.post(ctx, "c", 0, []byte("da")))
+	received := make([]byte, 8)
+	_, err = io.ReadFull(serverConn, received)
+	require.NoError(t, err)
+	require.Equal(t, "datadata", string(received))
+
+	env.server.access.Lock()
+	require.Equal(t, 2, env.server.unconnected)
+	require.Equal(t, 10, env.server.unconnectedBytes)
+	env.server.access.Unlock()
+}
+
+// TestStalledPostResponse never answers a post over HTTP/1.1: the client
+// connection must fail instead of waiting for the kernel.
+func TestStalledPostResponse(t *testing.T) {
+	checkGoroutines(t)
+	env := newTestEnv(t, testEnvOptions{})
+	env.client.postTimeout = 200 * time.Millisecond
+	env.setFront(func(writer http.ResponseWriter, request *http.Request, next http.Handler) {
+		if _, isPost := postSeq(request); isPost {
+			<-request.Context().Done()
+			return
+		}
+		next.ServeHTTP(writer, request)
+	})
+	clientConn, serverConn := env.dial(t)
+	defer clientConn.Close()
+	defer serverConn.Close()
+	_, err := clientConn.Write([]byte("data"))
+	require.NoError(t, err)
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := clientConn.Read(make([]byte, 1))
+		readErr <- err
+	}()
+	select {
+	case err = <-readErr:
+		require.ErrorContains(t, err, "post 0")
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the read did not fail")
+	}
 }
 
 func TestHostCheck(t *testing.T) {

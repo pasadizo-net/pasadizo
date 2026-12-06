@@ -263,6 +263,9 @@ A value written here as a range is a number, or a string `"from-to"` from which 
     * The session and the sequence number are always in the path, the padding of a request is always in the `Referer` header, and the upload is always the body of a `POST` request: `sessionPlacement`, `seqPlacement`, `uplinkDataPlacement`, `uplinkHTTPMethod`, `xPaddingObfsMode` and the options that belong to them are not implemented, and neither are `sessionIDTable`, `sessionIDLength`, `scStreamUpServerSecs`, `noGRPCHeader`, `serverMaxHeaderBytes` and `h2Params`.
     * The client does not add the headers of a browser. It sends the `User-Agent` of Go unless `headers` sets another.
     * The client keeps at most 4 POST requests without a response, where Xray-core has no limit.
+    * The client fails a connection when a POST request has no response after 1 minute, which needs about 17 KB/s for a body of 1000000 bytes.
+    * The server fails a POST request whose body sends no bytes for 15 seconds, and closes a connection that carries no request for 90 seconds.
+    * The server keeps at most 1024 sessions that have POST requests but no GET request yet, with at most 64 MiB in their bodies together. A POST request over either limit gets `503 Service Unavailable`, and the client connection fails. A session that has its GET request does not count.
 
 #### host
 
