@@ -3,6 +3,7 @@ package route
 import (
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pasadizo-net/pasadizo/adapter"
@@ -53,14 +54,18 @@ func (m *ConnectionManager) watchFirstByte(metadata adapter.InboundContext, remo
 // firstByteConn calls onTimeout once when, timeout after the first write, no
 // byte has been read and the connection has not been closed. It counts with
 // a counter connection, which the copy loops and splice keep counting through
-// while they unwrap to the fastest path of the connection below.
+// while they unwrap to the fastest path of the connection below. The count
+// functions run on every read and write, so once the timer is armed or the
+// connection has settled they return after one atomic load; the mutex only
+// orders arming, expiring and settling.
 type firstByteConn struct {
 	net.Conn
 	timeout   time.Duration
 	onTimeout func()
 	access    sync.Mutex
 	timer     *time.Timer
-	settled   bool
+	armed     atomic.Bool
+	settled   atomic.Bool
 }
 
 func newFirstByteConn(conn net.Conn, timeout time.Duration, onTimeout func()) *firstByteConn {
@@ -70,15 +75,16 @@ func newFirstByteConn(conn net.Conn, timeout time.Duration, onTimeout func()) *f
 }
 
 func (c *firstByteConn) onWrite(n int64) {
-	if n <= 0 {
+	if n <= 0 || c.armed.Load() || c.settled.Load() {
 		return
 	}
 	c.access.Lock()
 	defer c.access.Unlock()
-	if c.settled || c.timer != nil {
+	if c.settled.Load() || c.timer != nil {
 		return
 	}
 	c.timer = time.AfterFunc(c.timeout, c.expire)
+	c.armed.Store(true)
 }
 
 func (c *firstByteConn) onRead(n int64) {
@@ -89,22 +95,25 @@ func (c *firstByteConn) onRead(n int64) {
 
 func (c *firstByteConn) expire() {
 	c.access.Lock()
-	if c.settled {
+	if c.settled.Load() {
 		c.access.Unlock()
 		return
 	}
-	c.settled = true
+	c.settled.Store(true)
 	c.access.Unlock()
 	c.onTimeout()
 }
 
 func (c *firstByteConn) settle() {
-	c.access.Lock()
-	defer c.access.Unlock()
-	if c.settled {
+	if c.settled.Load() {
 		return
 	}
-	c.settled = true
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.settled.Load() {
+		return
+	}
+	c.settled.Store(true)
 	if c.timer != nil {
 		c.timer.Stop()
 	}

@@ -97,3 +97,17 @@ func TestFirstByteCountsThroughCopy(t *testing.T) {
 	time.Sleep(250 * time.Millisecond)
 	require.Zero(t, timeouts.Load())
 }
+
+// Reads and writes after the connection settled take no lock.
+func BenchmarkFirstByteSettledIO(b *testing.B) {
+	conn := newFirstByteConn(nil, time.Minute, func() {})
+	conn.onWrite(1)
+	conn.onRead(1)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			conn.onRead(1500)
+			conn.onWrite(1500)
+		}
+	})
+}
