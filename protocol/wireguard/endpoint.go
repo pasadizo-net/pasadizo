@@ -68,6 +68,13 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	if options.Detour != "" && options.ListenPort != 0 {
 		return nil, E.New("`listen_port` is conflict with `detour`")
 	}
+	if options.Noise != nil && (options.ListenPort != 0 || len(options.Peers) != 1) {
+		return nil, E.New("`noise` requires a single peer and no `listen_port`")
+	}
+	noise, err := wireguard.NewNoise(options.Noise)
+	if err != nil {
+		return nil, E.Cause(err, "noise")
+	}
 	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context: ctx,
 		Options: options.DialerOptions,
@@ -120,6 +127,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		Address:    options.Address,
 		PrivateKey: options.PrivateKey,
 		ListenPort: options.ListenPort,
+		Noise:      noise,
 		ResolvePeer: func(domain string) ([]netip.Addr, error) {
 			return ep.dnsRouter.Lookup(ctx, domain, outboundDialer.(dialer.ResolveDialer).QueryOptions())
 		},

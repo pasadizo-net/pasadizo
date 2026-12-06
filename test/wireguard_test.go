@@ -23,8 +23,13 @@ import (
 )
 
 func TestWireGuardEndpointDataPlane(t *testing.T) {
-	for _, system := range []bool{false, true} {
-		t.Run(fmt.Sprintf("system=%v", system), func(test *testing.T) {
+	for _, testCase := range []struct{ system, noise bool }{{false, false}, {true, false}, {false, true}} {
+		system := testCase.system
+		var noise *option.WireGuardNoiseOptions
+		if testCase.noise {
+			noise = &option.WireGuardNoiseOptions{Count: 3, Packets: []string{"deadbeef"}}
+		}
+		t.Run(fmt.Sprintf("system=%v/noise=%v", system, testCase.noise), func(test *testing.T) {
 			serverKey, err := ecdh.X25519().GenerateKey(rand.Reader)
 			require.NoError(test, err)
 			clientKey, err := ecdh.X25519().GenerateKey(rand.Reader)
@@ -56,6 +61,7 @@ func TestWireGuardEndpointDataPlane(t *testing.T) {
 						Options: &option.WireGuardEndpointOptions{
 							System: system, MTU: 1280, Address: clientAddresses, Workers: 2,
 							PrivateKey: base64.StdEncoding.EncodeToString(clientKey.Bytes()),
+							Noise:      noise,
 							Peers: []option.WireGuardPeer{{
 								Address: "127.0.0.1", Port: serverPort,
 								PublicKey:  base64.StdEncoding.EncodeToString(serverKey.PublicKey().Bytes()),

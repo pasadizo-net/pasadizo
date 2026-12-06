@@ -39,6 +39,13 @@
 
   "workers": 0,
   "on_demand": false,
+  "noise": {
+    "count": 0,
+    "min_size": 40,
+    "max_size": 70,
+    "delay": "",
+    "packets": []
+  },
  
   ... // Dial Fields
 }
@@ -138,6 +145,34 @@ CPU count is used by default.
 !!! question "Since sing-box 1.15.0"
 
 Allow the endpoint to be disconnected when necessary.
+
+#### noise
+
+!!! question "Pasadizo only"
+
+Packets sent to the peer before each handshake initiation, to blur the start of the flow for an observer that recognizes WireGuard handshakes. A standard peer drops them, as they are no WireGuard messages, so the peer needs no change.
+
+Requires a single peer and no `listen_port`.
+
+#### noise.count
+
+Number of packets of random bytes. A random packet never starts with a byte of 1 to 4, which would be a WireGuard message type.
+
+At most 128.
+
+#### noise.min_size
+
+#### noise.max_size
+
+Size range of the random packets, in bytes. `40` to `70` by default, and at most 1280.
+
+#### noise.delay
+
+Delay between two noise packets, at most `1s`. None by default.
+
+#### noise.packets
+
+Packets sent before the random ones, in hex, for example to look like the first packet of another protocol.
 
 ### UDP NAT Fields
 

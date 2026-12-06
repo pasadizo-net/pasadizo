@@ -32,6 +32,7 @@ type ClientBind struct {
 	done                chan struct{}
 	destination         M.Socksaddr
 	reserved            [3]uint8
+	noise               *Noise
 }
 
 func NewClientBind(ctx context.Context, logger logger.Logger, dialer N.Dialer, destination M.Socksaddr, reserved [3]uint8) *ClientBind {
@@ -181,6 +182,13 @@ func (c *ClientBind) Send(bufs [][]byte, ep conn.Endpoint, offset int) error {
 			}
 			if reserved != [3]uint8{} {
 				copy(buf[1:4], reserved[:])
+			}
+		}
+		if c.noise != nil && isHandshakeInitiation(buf) {
+			err = c.noise.send(udpConn, M.SocksaddrFromNetIP(destination).UDPAddr())
+			if err != nil {
+				udpConn.Close()
+				return err
 			}
 		}
 		_, err = udpConn.WriteTo(buf, M.SocksaddrFromNetIP(destination).UDPAddr())

@@ -155,6 +155,9 @@ func (e *Endpoint) Start(postStart bool) error {
 	}
 	var bind conn.Bind
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
+	// Noise is sent by the client bind, which also carries a single peer
+	// without a listen port over the default dialer.
+	isUDPListener = isUDPListener && e.options.Noise == nil
 	if isUDPListener {
 		listenerControl, egressEnabled := udpListener.UDPListenerControl()
 		standardBind := conn.NewStdNetBind(listenerControl).(*conn.StdNetBind)
@@ -194,7 +197,9 @@ func (e *Endpoint) Start(postStart bool) error {
 				destination = M.SocksaddrFromNetIP(e.peers[0].endpoint)
 			}
 		}
-		bind = NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination, reserved)
+		clientBind := NewClientBind(e.options.Context, e.options.Logger, e.options.Dialer, destination, reserved)
+		clientBind.noise = e.options.Noise
+		bind = clientBind
 	}
 	if isUDPListener || len(e.peers) > 1 {
 		for _, peer := range e.peers {
