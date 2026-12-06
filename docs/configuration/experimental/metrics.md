@@ -50,6 +50,8 @@ Also serve the traffic and the open connections of each source address, per inbo
 
 Each client address that ever connected adds three series, so keep it off on a server that anyone can reach, and turn it on where the clients are known, such as a home gateway. The Clash API's `GET /metrics` never writes them.
 
+The traffic of closed connections is kept per source address only when `sources` is on or the Clash API is enabled, and for at most 4096 source addresses and inbounds. When a new one would pass that, the 512 whose last connection closed longest ago are forgotten: their series disappear until they connect again, and then their counters start again at zero.
+
 ### Metrics
 
 The response is in the Prometheus text format, version 0.0.4. The Clash API's `GET /metrics` returns the same metrics.
@@ -88,6 +90,7 @@ The response is in the Prometheus text format, version 0.0.4. The Clash API's `G
 | `sing_box_outbound_dial_duration_seconds`   | histogram | `outbound`        | Duration of dials through the outbound, failed ones included         |
 | `sing_box_egress_guard_blocked_total`      | counter | `outbound`, `network`, `port` | Direct connections that [`route.egress_guard`](/configuration/route/#egress_guard) refused |
 | `sing_box_egress_guard_recent`             | gauge   | `outbound`, `network`, `address`, `port`, `domain`, `url` | Refusals per destination, while the last one is less than 10 minutes old |
+| `sing_box_egress_guard_recent_dropped_total` | counter |                   | Refusals of a new destination that `sing_box_egress_guard_recent` left out because it held 256 destinations |
 | `sing_box_source_connections`               | gauge   | `source`, `inbound` | Number of open connections per source address; only with `sources`  |
 | `sing_box_source_upload_bytes_total`        | counter | `source`, `inbound` | Bytes sent per source address; only with `sources`                   |
 | `sing_box_source_download_bytes_total`      | counter | `source`, `inbound` | Bytes received per source address; only with `sources`               |
@@ -103,7 +106,7 @@ The transport counters are sums over the connections that are open at the scrape
 
 The Brutal budgets are known in the whole process, so the metrics show every budget of the process, those of inbounds and of outbounds. A budget appears with its first sender, that is when the first connection that names it opens, and not when the configuration is read. It stays after its last sender left, with 0 senders, a rate and a share of 0, and its sent bytes; the counter does not fall when a sender leaves, and goes on after a reload. The demand and the share change every 100 milliseconds, so a scrape shows one moment of them; `rate()` of the sent bytes is the rate the senders really sent.
 
-The egress guard metrics appear with the first refusal. A destination stays in `sing_box_egress_guard_recent` until 10 minutes after its last refusal, so an alert can name it in its labels; the counter keeps the total.
+The egress guard metrics appear with the first refusal. A destination stays in `sing_box_egress_guard_recent` until 10 minutes after its last refusal, so an alert can name it in its labels; the counter keeps the total. `sing_box_egress_guard_recent` holds at most 256 destinations, so that a client that sweeps addresses or ports cannot add a series per destination. While it is full, a refusal of a new destination counts in `sing_box_egress_guard_blocked_total` and in `sing_box_egress_guard_recent_dropped_total`, which appears with the first such refusal, and not in `sing_box_egress_guard_recent`.
 
 `sing_box_inbound_errors_total` does not count connections that a client closed or canceled, nor connections that a `reject` rule refused.
 

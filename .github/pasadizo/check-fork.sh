@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Pasadizo builds with its own copies of some upstream modules, through a
 # `replace` line in go.mod: github.com/sagernet/sing-quic with
-# pasadizo-net/sing-quic, and github.com/metacubex/utls with pasadizo-net/utls.
+# pasadizo-net/sing-quic, github.com/sagernet/quic-go with pasadizo-net/quic-go,
+# and github.com/metacubex/utls with pasadizo-net/utls.
 # The `require` line still names the version that sing-box pins, and an
 # upstream sync moves it. When the replace is not moved with it, the build
 # passes on OLDER code than sing-box asks for, and nothing else would fail.
 # This check fails then.
 #
 #   check-fork.sh github.com/sagernet/sing-quic pasadizo-net/sing-quic SagerNet/sing-quic
+#   check-fork.sh github.com/sagernet/quic-go pasadizo-net/quic-go SagerNet/quic-go
 #   check-fork.sh github.com/metacubex/utls pasadizo-net/utls metacubex/utls
 #
 # It passes when the replaced commit is on main of our repository and the

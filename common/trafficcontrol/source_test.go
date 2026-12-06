@@ -3,6 +3,7 @@ package trafficcontrol
 import (
 	"context"
 	"net/netip"
+	"strconv"
 	"testing"
 
 	"github.com/pasadizo-net/pasadizo/adapter"
@@ -39,6 +40,7 @@ func openFlow(manager *Manager, inbound string, source string, outboundType stri
 
 func TestSourceStatistics(t *testing.T) {
 	manager := NewManager()
+	manager.KeepSourceStatistics()
 	openFlow(manager, "tun-a", "192.168.80.2", C.TypeDirect, 10, 100)
 	openFlow(manager, "tun-a", "::ffff:192.168.80.2", C.TypeDNS, 1, 2)
 	openFlow(manager, "tun-b", "192.168.80.2", C.TypeDirect, 20, 200)
@@ -73,6 +75,53 @@ func TestSourceStatistics(t *testing.T) {
 		{SourceKey: SourceKey{Source: netip.MustParseAddr("192.168.80.3"), InboundType: C.TypeTun, Inbound: "tun-a"}, Upload: 30, Download: 300},
 		{SourceKey: SourceKey{Source: netip.MustParseAddr("192.168.80.4"), InboundType: C.TypeTun, Inbound: "tun-a"}, Upload: closedConnectionsLimit + 5, Download: 2 * (closedConnectionsLimit + 5)},
 	})
+}
+
+func TestSourceTrafficNotKeptWhenOff(t *testing.T) {
+	manager := NewManager()
+	for i := range closedConnectionsLimit + 5 {
+		openFlow(manager, "tun-a", "10.0."+strconv.Itoa(i/256)+"."+strconv.Itoa(i%256), C.TypeDirect, 1, 2).CloseFlow(tun.FlowCloseReason(0))
+	}
+	manager.Clear()
+	if len(manager.closedSourceTraffic) != 0 {
+		t.Fatalf("kept the traffic of %d sources without KeepSourceStatistics", len(manager.closedSourceTraffic))
+	}
+	uploadTotal, downloadTotal := manager.Total()
+	if uploadTotal != closedConnectionsLimit+5 || downloadTotal != 2*(closedConnectionsLimit+5) {
+		t.Fatalf("totals %d/%d, expected %d/%d", uploadTotal, downloadTotal, closedConnectionsLimit+5, 2*(closedConnectionsLimit+5))
+	}
+}
+
+func TestSourceTrafficIsBounded(t *testing.T) {
+	manager := NewManager()
+	manager.KeepSourceStatistics()
+	source := func(i int) string {
+		return "10." + strconv.Itoa(i/65536) + "." + strconv.Itoa(i/256%256) + "." + strconv.Itoa(i%256)
+	}
+	// One connection from each of more client addresses than the manager
+	// keeps, as on a public server with roaming clients.
+	sources := closedSourceLimit + closedConnectionsLimit + 10
+	for i := range sources {
+		openFlow(manager, "tun-a", source(i), C.TypeDirect, 1, 2).CloseFlow(tun.FlowCloseReason(0))
+	}
+	manager.Clear()
+	if len(manager.closedSourceTraffic) > closedSourceLimit {
+		t.Fatalf("kept the traffic of %d sources, more than %d", len(manager.closedSourceTraffic), closedSourceLimit)
+	}
+	// The oldest sources are forgotten, the newest are kept.
+	if _, kept := manager.closedSourceTraffic[SourceKey{Source: netip.MustParseAddr(source(0)), InboundType: C.TypeTun, Inbound: "tun-a"}]; kept {
+		t.Error("kept the oldest source")
+	}
+	if _, kept := manager.closedSourceTraffic[SourceKey{Source: netip.MustParseAddr(source(sources - 1)), InboundType: C.TypeTun, Inbound: "tun-a"}]; !kept {
+		t.Error("forgot the newest source")
+	}
+	// A source that comes back adds to its traffic and becomes the newest.
+	openFlow(manager, "tun-a", source(sources-1), C.TypeDirect, 1, 2).CloseFlow(tun.FlowCloseReason(0))
+	manager.Clear()
+	traffic := manager.closedSourceTraffic[SourceKey{Source: netip.MustParseAddr(source(sources - 1)), InboundType: C.TypeTun, Inbound: "tun-a"}]
+	if traffic.upload != 2 || traffic.download != 4 || traffic.folded != manager.sourceFolds {
+		t.Errorf("returning source: %+v, last fold %d", traffic, manager.sourceFolds)
+	}
 }
 
 func assertSourceStatistics(t *testing.T, actual []SourceStatistics, expected []SourceStatistics) {

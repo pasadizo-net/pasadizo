@@ -361,6 +361,10 @@ func writeMetrics(writer io.Writer, snapshot *metricsSnapshot) {
 			"port", strconv.Itoa(int(recent.Port)), "domain", recent.Domain, "url", recent.URL,
 		}, strconv.FormatUint(recent.Blocked, 10))
 	}
+	if counters.EgressRecentDropped > 0 {
+		w.header("sing_box_egress_guard_recent_dropped_total", "counter", "Refusals of route.egress_guard to a new destination that sing_box_egress_guard_recent left out because it was full.")
+		w.sample("sing_box_egress_guard_recent_dropped_total", nil, strconv.FormatUint(counters.EgressRecentDropped, 10))
+	}
 	w.header("process_start_time_seconds", "gauge", "Start time of the process since unix epoch in seconds.")
 	w.sample("process_start_time_seconds", nil, strconv.FormatFloat(float64(snapshot.StartTime.UnixMilli())/1000, 'f', -1, 64))
 }

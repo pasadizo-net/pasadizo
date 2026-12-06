@@ -34,7 +34,7 @@ type Registry struct {
 	errors       sync.Map // string -> *atomic.Uint64
 	outbounds    sync.Map // string -> *dialStatistics
 	egress       sync.Map // egressKey -> *atomic.Uint64
-	egressRecent sync.Map // egressRecentKey -> *egressRecent
+	egressRecent egressRecentSet
 }
 
 type inboundKey struct {
@@ -171,6 +171,9 @@ type Snapshot struct {
 	Dials         []DialSnapshot
 	Egress        []EgressSnapshot
 	EgressRecent  []EgressRecentSnapshot
+	// EgressRecentDropped counts the refused destinations that were left out
+	// of EgressRecent because it held EgressRecentLimit destinations.
+	EgressRecentDropped uint64
 }
 
 // Snapshot returns the counters sorted by label.
@@ -227,6 +230,6 @@ func (r *Registry) Snapshot() Snapshot {
 	sort.Slice(snapshot.Dials, func(i, j int) bool {
 		return snapshot.Dials[i].Outbound < snapshot.Dials[j].Outbound
 	})
-	snapshot.Egress, snapshot.EgressRecent = r.egressSnapshot(time.Now())
+	snapshot.Egress, snapshot.EgressRecent, snapshot.EgressRecentDropped = r.egressSnapshot(time.Now())
 	return snapshot
 }
