@@ -21,31 +21,35 @@ import (
 
 var _ adapter.OutboundConnectionTracker = (*Manager)(nil)
 
-// outboundUse holds the routed connections an outbound instance carries, and
-// the drain it is part of once a reload retired it. drain is set with the
-// manager's lock held, so that TrackConnection, which reads it with the lock
-// held, never counts a connection on an instance that a drain may have closed.
+// outboundUse holds the routed connections an outbound instance carries, with
+// the number of times each is counted on it, and the drain it is part of once
+// a reload retired it. drain is set with the manager's lock held, so that
+// TrackConnection and Add, which read it with the lock held, never count a
+// connection on an instance that a drain may have closed.
 type outboundUse struct {
 	access      sync.Mutex
-	connections map[*countedConnection]struct{}
+	connections map[*countedConnection]int
 	drain       atomic.Pointer[drain]
 }
 
 func newOutboundUse() *outboundUse {
-	return &outboundUse{connections: make(map[*countedConnection]struct{})}
+	return &outboundUse{connections: make(map[*countedConnection]int)}
 }
 
 func (u *outboundUse) add(connection *countedConnection) {
 	u.access.Lock()
-	u.connections[connection] = struct{}{}
+	u.connections[connection]++
 	u.access.Unlock()
 }
 
-// remove takes a connection off the instance, and lets the drain of a retired
-// instance close it when that was its last connection.
+// remove takes one count of a connection off the instance, and lets the drain
+// of a retired instance close it when that was its last connection.
 func (u *outboundUse) remove(connection *countedConnection) {
 	u.access.Lock()
-	delete(u.connections, connection)
+	u.connections[connection]--
+	if u.connections[connection] <= 0 {
+		delete(u.connections, connection)
+	}
 	empty := len(u.connections) == 0
 	u.access.Unlock()
 	if !empty {
@@ -85,30 +89,39 @@ type countedConnection struct {
 	released bool
 }
 
-func (c *countedConnection) Move(from adapter.Outbound, to adapter.Outbound) {
+func (c *countedConnection) Add(chain ...adapter.Outbound) bool {
 	c.manager.access.RLock()
-	toUse := c.manager.uses[to]
-	c.manager.access.RUnlock()
-	c.access.Lock()
-	if c.released {
-		c.access.Unlock()
-		return
+	defer c.manager.access.RUnlock()
+	added, current := c.manager.countedUses(chain)
+	if !current {
+		return false
 	}
-	var fromUse *outboundUse
-	c.counted = slices.DeleteFunc(c.counted, func(it countedOutbound) bool {
-		if it.outbound != from || fromUse != nil {
-			return false
-		}
-		fromUse = it.use
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.released {
 		return true
-	})
-	if toUse != nil {
-		toUse.add(c)
-		c.counted = append(c.counted, countedOutbound{to, toUse})
+	}
+	for _, it := range added {
+		it.use.add(c)
+	}
+	c.counted = append(c.counted, added...)
+	return true
+}
+
+func (c *countedConnection) Remove(chain ...adapter.Outbound) {
+	var removed []*outboundUse
+	c.access.Lock()
+	for _, outbound := range chain {
+		index := slices.IndexFunc(c.counted, func(it countedOutbound) bool { return it.outbound == outbound })
+		if index < 0 {
+			continue
+		}
+		removed = append(removed, c.counted[index].use)
+		c.counted = slices.Delete(c.counted, index, index+1)
 	}
 	c.access.Unlock()
-	if fromUse != nil {
-		fromUse.remove(c)
+	for _, use := range removed {
+		use.remove(c)
 	}
 }
 
@@ -127,10 +140,11 @@ func (c *countedConnection) Release() {
 	}
 }
 
-func (m *Manager) TrackConnection(closer io.Closer, chain ...adapter.Outbound) (adapter.CountedConnection, bool) {
-	connection := &countedConnection{manager: m, closer: closer}
-	m.access.RLock()
-	defer m.access.RUnlock()
+// countedUses returns the instances of a chain to count a connection on,
+// endpoints left out. It reports false when a reload replaced or removed one
+// of them. The manager's lock must be held.
+func (m *Manager) countedUses(chain []adapter.Outbound) ([]countedOutbound, bool) {
+	var counted []countedOutbound
 	for _, outbound := range chain {
 		if _, isEndpoint := outbound.(adapter.Endpoint); isEndpoint {
 			continue
@@ -139,12 +153,23 @@ func (m *Manager) TrackConnection(closer io.Closer, chain ...adapter.Outbound) (
 		if use == nil || use.drain.Load() != nil {
 			return nil, false
 		}
-		connection.counted = append(connection.counted, countedOutbound{outbound, use})
+		counted = append(counted, countedOutbound{outbound, use})
 	}
-	if len(connection.counted) == 0 {
+	return counted, true
+}
+
+func (m *Manager) TrackConnection(closer io.Closer, chain ...adapter.Outbound) (adapter.CountedConnection, bool) {
+	m.access.RLock()
+	defer m.access.RUnlock()
+	counted, current := m.countedUses(chain)
+	if !current {
+		return nil, false
+	}
+	if len(counted) == 0 {
 		return nil, true
 	}
-	for _, it := range connection.counted {
+	connection := &countedConnection{manager: m, closer: closer, counted: counted}
+	for _, it := range counted {
 		it.use.add(connection)
 	}
 	return connection, true

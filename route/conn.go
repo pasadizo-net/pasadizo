@@ -132,13 +132,12 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		m.logger.ErrorContext(ctx, err)
 		return
 	}
-	if len(usedChain) > 0 {
-		selected, winner := metadata.OutboundChain[len(metadata.OutboundChain)-1], usedChain[len(usedChain)-1]
-		if counted := adapter.CountedConnectionFromContext(ctx); counted != nil && winner != selected {
-			// the router counted the connection on the member it was resolved
-			// with, but another member won the race and carries it
-			counted.Move(selected, winner)
-		}
+	// the groups of a race winner that the router did not resolve interrupt
+	// the connection like those of the resolved chain
+	if winnerOutbounds := slices.DeleteFunc(slices.Clone(usedChain), func(it adapter.Outbound) bool {
+		return slices.Contains(metadata.OutboundChain, it)
+	}); len(winnerOutbounds) > 0 {
+		onClose = registerInterrupt(winnerOutbounds, conn, onClose)
 	}
 	err = N.ReportConnHandshakeSuccess(conn, remoteConn)
 	if err != nil {
@@ -361,10 +360,14 @@ func raceGroup(chain []adapter.Outbound) (adapter.RaceOutboundGroup, int) {
 // A routed connection is dialed through the last outbound of its chain, not
 // through the groups before it, so a group that races its members is asked
 // here to run the race. The member the chain was resolved with is dialed as
-// before, through this. Another member is dialed as itself, with a chain
-// that ends at it in its own copy of the metadata, since the dials of a race
-// run at the same time. A dial that lost the race and was canceled for it is
-// not recorded as a failed dial.
+// before, through this. Another member is resolved as the router resolves an
+// outbound and dialed through the last outbound of its own chain, with a
+// chain that ends there in its own copy of the metadata, since the dials of a
+// race run at the same time. The connection is counted on that chain before
+// the dial starts, so that a reload does not close an outbound that a dial or
+// the connection goes through, and the count ends on the chains of the
+// members that lost. A dial that lost the race and was canceled for it is not
+// recorded as a failed dial.
 func (m *ConnectionManager) dialConnection(ctx context.Context, this N.Dialer, metadata *adapter.InboundContext) (net.Conn, []adapter.Outbound, error) {
 	chain := metadata.OutboundChain
 	group, groupIndex := raceGroup(chain)
@@ -375,13 +378,23 @@ func (m *ConnectionManager) dialConnection(ctx context.Context, this N.Dialer, m
 		return remoteConn, chain, err
 	}
 	selected := chain[groupIndex+1]
+	count := newRaceCount(adapter.CountedConnectionFromContext(ctx), selected, chain[groupIndex+1:])
 	remoteConn, winner, err := group.RaceDial(ctx, metadata.Destination, func(ctx context.Context, member adapter.Outbound) (net.Conn, error) {
-		var memberDialer N.Dialer = this
+		memberDialer := this
 		memberMetadata := metadata
+		var memberChain []adapter.Outbound
 		if member != selected {
-			memberDialer = member
+			var resolveErr error
+			memberChain, resolveErr = resolveOutbound(member, N.NetworkTCP, metadata.Destination)
+			if resolveErr != nil {
+				return nil, resolveErr
+			}
+			if !count.add(member, memberChain) {
+				return nil, E.Cause(net.ErrClosed, "outbound/", member.Type(), "[", member.Tag(), "] was replaced by a reload")
+			}
+			memberDialer = memberChain[len(memberChain)-1]
 			memberCopy := *metadata
-			memberCopy.OutboundChain = append(slices.Clone(chain[:groupIndex+1]), member)
+			memberCopy.OutboundChain = append(slices.Clone(chain[:groupIndex+1]), memberChain...)
 			memberMetadata = &memberCopy
 			ctx = adapter.WithContext(ctx, memberMetadata)
 		}
@@ -390,12 +403,100 @@ func (m *ConnectionManager) dialConnection(ctx context.Context, this N.Dialer, m
 		if dialErr == nil || ctx.Err() == nil {
 			m.observeDial(memberDialer, dialStart, dialErr)
 		}
+		if dialErr != nil && ctx.Err() == nil && member != selected {
+			// the groups below the member hear of the failure as when the
+			// member dials through them itself
+			memberFailure := *memberMetadata
+			memberFailure.OutboundChain = memberChain
+			m.reportConnectionFailure(memberFailure, N.NetworkTCP, dialErr)
+		}
+		count.done(member, dialErr)
 		return conn, dialErr
 	})
-	if err != nil || winner == selected {
+	if err != nil {
+		count.finish(nil)
 		return remoteConn, chain, err
 	}
-	return remoteConn, append(slices.Clone(chain[:groupIndex+1]), winner), nil
+	usedChain := append(slices.Clone(chain[:groupIndex+1]), count.chain(winner)...)
+	count.finish(winner)
+	return remoteConn, usedChain, nil
+}
+
+// raceCount keeps the count of a routed connection on the chains of the
+// members of a race, from the start of each dial until the member lost.
+type raceCount struct {
+	counted adapter.CountedConnection
+	access  sync.Mutex
+	decided bool
+	winner  adapter.Outbound
+	chains  map[adapter.Outbound][]adapter.Outbound
+}
+
+// newRaceCount starts the count of a race with the chain of the selected
+// member, which the router counted already.
+func newRaceCount(counted adapter.CountedConnection, selected adapter.Outbound, selectedChain []adapter.Outbound) *raceCount {
+	return &raceCount{
+		counted: counted,
+		chains:  map[adapter.Outbound][]adapter.Outbound{selected: selectedChain},
+	}
+}
+
+// add counts the connection on the chain of a member before it is dialed. It
+// reports false when the race is decided already, or when a reload replaced an
+// outbound of the chain.
+func (c *raceCount) add(member adapter.Outbound, chain []adapter.Outbound) bool {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.decided || c.counted != nil && !c.counted.Add(chain...) {
+		return false
+	}
+	c.chains[member] = chain
+	return true
+}
+
+// done ends the count on the chain of a member whose dial returned, unless
+// the member may still win the race or won it.
+func (c *raceCount) done(member adapter.Outbound, err error) {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if err == nil && (!c.decided || member == c.winner) {
+		return
+	}
+	c.remove(member)
+}
+
+// chain returns the chain of a member, from the member to the outbound it was
+// dialed through.
+func (c *raceCount) chain(member adapter.Outbound) []adapter.Outbound {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return c.chains[member]
+}
+
+// finish ends the count on the chains of the members other than the winner,
+// nil when no member won. The count of a member whose dial has not returned
+// ends when it returns.
+func (c *raceCount) finish(winner adapter.Outbound) {
+	c.access.Lock()
+	defer c.access.Unlock()
+	c.decided = true
+	c.winner = winner
+	for member := range c.chains {
+		if member != winner {
+			c.remove(member)
+		}
+	}
+}
+
+func (c *raceCount) remove(member adapter.Outbound) {
+	chain, counted := c.chains[member]
+	if !counted {
+		return
+	}
+	delete(c.chains, member)
+	if c.counted != nil {
+		c.counted.Remove(chain...)
+	}
 }
 
 // reportConnectionFailure tells the groups in the connection's outbound chain

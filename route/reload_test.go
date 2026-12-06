@@ -83,7 +83,9 @@ type countTestConnection struct {
 	manager *countTestManager
 }
 
-func (c countTestConnection) Move(from adapter.Outbound, to adapter.Outbound) {}
+func (c countTestConnection) Add(chain ...adapter.Outbound) bool { return true }
+
+func (c countTestConnection) Remove(chain ...adapter.Outbound) {}
 
 func (c countTestConnection) Release() {
 	c.manager.released++

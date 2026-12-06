@@ -250,20 +250,41 @@ func TestReplaceClosesDetourAfterDependent(t *testing.T) {
 	requireClosed(t, c)
 }
 
-// A connection that another member of a race carries is counted on it, and
-// no longer on the member it was resolved with.
-func TestCountedConnectionMove(t *testing.T) {
+// A connection that another member of a race carries is counted on that
+// member's chain down to the outbound it was dialed through, and no longer on
+// the chain it was resolved with.
+func TestCountedConnectionAddRemove(t *testing.T) {
 	t.Parallel()
-	a, b := newTestOutbound("a"), newTestOutbound("b")
-	g := testGroup{newTestOutbound("g", "a", "b")}
-	m := newTestManager(t, a, b, g)
+	a, z := newTestOutbound("a"), newTestOutbound("z")
+	lb := testGroup{newTestOutbound("lb", "z")}
+	g := testGroup{newTestOutbound("g", "a", "lb")}
+	m := newTestManager(t, a, z, lb, g)
 	counted := track(t, m, g, a)
-	counted.Move(a, b)
-	require.NoError(t, m.Replace(logger.NOP(), []string{"a", "b", "g"}, []adapter.Outbound{newTestOutbound("a"), newTestOutbound("b"), testGroup{newTestOutbound("g", "a", "b")}}, time.Hour))
+	require.True(t, counted.Add(lb, z))
+	counted.Remove(a)
+	require.NoError(t, m.Replace(logger.NOP(), []string{"a", "z", "lb", "g"}, []adapter.Outbound{
+		newTestOutbound("a"), newTestOutbound("z"), testGroup{newTestOutbound("lb", "z")}, testGroup{newTestOutbound("g", "a", "lb")},
+	}, time.Hour))
 	requireClosed(t, a)
-	requireOpen(t, b)
+	requireOpen(t, z)
+	require.False(t, counted.Add(z), "a retired instance is not counted")
 	counted.Release()
-	requireClosed(t, b)
+	requireClosed(t, z)
+}
+
+// An outbound that is in two chains of one connection, such as a leaf shared
+// by two members of a race, stays counted until both chains are removed.
+func TestCountedConnectionCountsSharedOutboundTwice(t *testing.T) {
+	t.Parallel()
+	a := newTestOutbound("a")
+	m := newTestManager(t, a)
+	counted := track(t, m, a)
+	require.True(t, counted.Add(a))
+	counted.Remove(a)
+	require.NoError(t, m.Replace(logger.NOP(), []string{"a"}, []adapter.Outbound{newTestOutbound("a")}, time.Hour))
+	requireOpen(t, a)
+	counted.Remove(a)
+	requireClosed(t, a)
 }
 
 func TestReplaceUndoneWhenStartFails(t *testing.T) {

@@ -63,11 +63,16 @@ type OutboundConnectionTracker interface {
 }
 
 // CountedConnection is a connection that an OutboundConnectionTracker counts.
-// Move counts it on another outbound instead of one of its chain, such as the
-// member that won a race. Release ends the count and may be called more than
-// once.
+// Add counts it on the outbounds of another chain too, such as the chain of a
+// member that a race dials; like TrackConnection, it counts nothing and
+// reports false when one of them was replaced or removed by a reload. Remove
+// ends the count on the outbounds of a chain that Add or TrackConnection
+// counted, such as the chain of a member that lost a race; an outbound counted
+// twice stays counted until it is removed twice. Release ends the whole count
+// and may be called more than once.
 type CountedConnection interface {
-	Move(from Outbound, to Outbound)
+	Add(chain ...Outbound) bool
+	Remove(chain ...Outbound)
 	Release()
 }
 
