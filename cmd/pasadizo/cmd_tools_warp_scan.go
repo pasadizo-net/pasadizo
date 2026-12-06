@@ -128,7 +128,7 @@ func scanWARP() error {
 				return
 			}
 			defer func() { <-semaphore }()
-			latency, probeErr := probeWARPEdge(endpoint, candidate)
+			latency, probeErr := probeWARPEdge(&options, endpoint, candidate)
 			results[i] = warpScanResult{server: candidate, latency: latency, err: probeErr}
 			if probeErr != nil {
 				log.Debug(candidate, ": ", probeErr)
@@ -138,10 +138,10 @@ func scanWARP() error {
 		})
 	}
 	group.Wait()
-	working := slices.DeleteFunc(results, func(result warpScanResult) bool { return result.err != nil })
+	working := slices.DeleteFunc(slices.Clone(results), func(result warpScanResult) bool { return result.err != nil })
 	slices.SortFunc(working, func(a, b warpScanResult) int { return int(a.latency - b.latency) })
 	if len(working) == 0 {
-		return E.New("none of ", len(candidates), " edges carried traffic")
+		return E.Cause(results[0].err, "none of ", len(candidates), " edges carried traffic, first error")
 	}
 	fmt.Fprint(os.Stderr, len(working), " of ", len(candidates), " edges carried traffic\n")
 	for _, result := range working[:min(len(working), max(commandWARPScanFlagTop, 1))] {
@@ -176,7 +176,11 @@ func findWARPScanEndpoint(endpoints []option.Endpoint, tag string) (option.Endpo
 	}
 }
 
-func probeWARPEdge(endpoint option.Endpoint, server netip.AddrPort) (time.Duration, error) {
+// probeWARPEdge starts endpoint, sent to server, in a box of its own and fetches
+// the scan URL through it. The box keeps the outbounds and DNS servers of the
+// configuration, which the endpoint may dial or resolve through, but none of
+// its inbounds, other endpoints or rules.
+func probeWARPEdge(options *option.Options, endpoint option.Endpoint, server netip.AddrPort) (time.Duration, error) {
 	endpoint, err := warp.WithServer(endpoint, server)
 	if err != nil {
 		return 0, err
@@ -185,10 +189,7 @@ func probeWARPEdge(endpoint option.Endpoint, server netip.AddrPort) (time.Durati
 	defer cancel()
 	instance, err := box.New(box.Options{
 		Context: service.ExtendContext(globalCtx),
-		Options: option.Options{
-			Log:       &option.LogOptions{Disabled: true},
-			Endpoints: []option.Endpoint{endpoint},
-		},
+		Options: probeWARPOptions(options, endpoint),
 	})
 	if err != nil {
 		return 0, err
@@ -231,4 +232,26 @@ func probeWARPEdge(endpoint option.Endpoint, server netip.AddrPort) (time.Durati
 		return 0, E.New("the trace does not say warp=on")
 	}
 	return latency, nil
+}
+
+func probeWARPOptions(options *option.Options, endpoint option.Endpoint) option.Options {
+	probeOptions := option.Options{
+		Log:       &option.LogOptions{Disabled: true},
+		Outbounds: options.Outbounds,
+		Endpoints: []option.Endpoint{endpoint},
+	}
+	if options.DNS != nil {
+		dnsOptions := *options.DNS
+		dnsOptions.Rules = nil
+		probeOptions.DNS = &dnsOptions
+	}
+	if options.Route != nil {
+		probeOptions.Route = &option.RouteOptions{
+			AutoDetectInterface:   options.Route.AutoDetectInterface,
+			DefaultInterface:      options.Route.DefaultInterface,
+			DefaultMark:           options.Route.DefaultMark,
+			DefaultDomainResolver: options.Route.DefaultDomainResolver,
+		}
+	}
+	return probeOptions
 }
