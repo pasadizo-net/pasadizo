@@ -1,8 +1,10 @@
 package masque
 
 import (
+	std_bufio "bufio"
 	"context"
 	"encoding/binary"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,9 +71,22 @@ func warpHTTP2TestPacket(destination netip.Addr) []byte {
 	return packet
 }
 
-func startWARPHTTP2TestServer(t *testing.T, packet []byte) (uint16, <-chan warpHTTP2TestRequest) {
+// warpHTTP2TestCapsule frames payload as a DATAGRAM capsule.
+func warpHTTP2TestCapsule(payload []byte) []byte {
+	length := make([]byte, transportHTTP.VarintLen(uint64(len(payload))))
+	transportHTTP.PutVarint(length, uint64(len(payload)))
+	capsule := append([]byte{0}, length...)
+	return append(capsule, payload...)
+}
+
+// startWARPHTTP2TestServer answers the CONNECT like the WARP edge: it sends
+// packet as a bare IP packet in a DATAGRAM capsule, then sent with a context ID,
+// which the client also accepts, and reports the payload of the first capsule
+// the client sends.
+func startWARPHTTP2TestServer(t *testing.T, packet []byte, sent []byte) (uint16, <-chan warpHTTP2TestRequest, <-chan []byte) {
 	t.Helper()
 	requests := make(chan warpHTTP2TestRequest, 1)
+	uploads := make(chan []byte, 1)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests <- warpHTTP2TestRequest{
 			method:          request.Method,
@@ -82,11 +97,30 @@ func startWARPHTTP2TestServer(t *testing.T, packet []byte) (uint16, <-chan warpH
 			userAgent:       request.Header.Values("User-Agent"),
 		}
 		writer.WriteHeader(http.StatusOK)
-		capsule := binary.AppendUvarint(nil, 0)
-		capsule = append(capsule, byte(1+len(packet)), 0)
-		capsule = append(capsule, packet...)
-		_, _ = writer.Write(capsule)
+		capsules := warpHTTP2TestCapsule(packet)
+		capsules = append(capsules, warpHTTP2TestCapsule(append([]byte{0}, sent...))...)
+		_, _ = writer.Write(capsules)
 		writer.(http.Flusher).Flush()
+		reader := std_bufio.NewReader(request.Body)
+		for {
+			capsuleType, _, err := transportHTTP.ReadVarint(reader)
+			if err != nil {
+				return
+			}
+			length, _, err := transportHTTP.ReadVarint(reader)
+			if err != nil {
+				return
+			}
+			payload := make([]byte, length)
+			_, err = io.ReadFull(reader, payload)
+			if err != nil {
+				return
+			}
+			if capsuleType == 0 {
+				uploads <- payload
+				break
+			}
+		}
 		<-request.Context().Done()
 	}))
 	server.EnableHTTP2 = true
@@ -100,7 +134,7 @@ func startWARPHTTP2TestServer(t *testing.T, packet []byte) (uint16, <-chan warpH
 	if err != nil {
 		t.Fatal(err)
 	}
-	return uint16(portNumber), requests
+	return uint16(portNumber), requests, uploads
 }
 
 func TestClientWARPHTTP2Request(t *testing.T) {
@@ -110,7 +144,9 @@ func TestClientWARPHTTP2Request(t *testing.T) {
 		netip.MustParsePrefix("2606:4700:110:8a36::1/128"),
 	}
 	packet := warpHTTP2TestPacket(address[0].Addr())
-	serverPort, requests := startWARPHTTP2TestServer(t, packet)
+	sent := warpHTTP2TestPacket(address[0].Addr())
+	sent[8] = 32
+	serverPort, requests, uploads := startWARPHTTP2TestServer(t, packet, sent)
 	ctx := context.Background()
 	httpClient, err := transportHTTP.NewClientWithTLS(ctx, logger.NOP(), N.SystemDialer, option.ServerOptions{
 		Server:     "127.0.0.1",
@@ -129,7 +165,7 @@ func TestClientWARPHTTP2Request(t *testing.T) {
 	}
 	handler := &warpHTTP2TestHandler{
 		configurations: make(chan Configuration, 1),
-		packets:        make(chan []byte, 1),
+		packets:        make(chan []byte, 2),
 	}
 	client, err := NewClient(ClientOptions{
 		Context:    ctx,
@@ -177,12 +213,27 @@ func TestClientWARPHTTP2Request(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("timeout waiting for configuration")
 	}
+	for _, want := range [][]byte{packet, sent} {
+		select {
+		case received := <-handler.packets:
+			if !slices.Equal(received, want) {
+				t.Fatalf("unexpected packet %x, want %x", received, want)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("timeout waiting for the packets in DATAGRAM capsules")
+		}
+	}
+	upload := warpHTTP2TestPacket(netip.MustParseAddr("1.1.1.1"))
+	err = client.WritePacketBuffers([]*buf.Buffer{buf.As(slices.Clone(upload))}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	select {
-	case received := <-handler.packets:
-		if !slices.Equal(received, packet) {
-			t.Fatalf("unexpected packet %x", received)
+	case received := <-uploads:
+		if !slices.Equal(received, upload) {
+			t.Fatalf("unexpected DATAGRAM capsule payload %x, want the bare packet %x", received, upload)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("timeout waiting for the packet in a DATAGRAM capsule")
+		t.Fatal("timeout waiting for the packet from the client")
 	}
 }

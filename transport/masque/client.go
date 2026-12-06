@@ -51,6 +51,7 @@ type Client struct {
 	httpClient      *transportHTTP.Client
 	template        *Template
 	protocol        string
+	warp            bool
 	address         []netip.Prefix
 	advertiseRoutes []AddressRange
 	handler         ClientHandler
@@ -92,6 +93,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		httpClient:      options.HTTPClient,
 		template:        template,
 		protocol:        protocol,
+		warp:            options.WARP,
 		address:         options.Address,
 		advertiseRoutes: advertiseRoutes,
 		handler:         options.Handler,
@@ -186,7 +188,7 @@ func (c *Client) connect() (bool, error) {
 		stream.Close()
 		return false, nil
 	}
-	current.session = newSession(c.ctx, stream, current, c.handler.FrontHeadroom)
+	current.session = newSession(c.ctx, stream, current, c.handler.FrontHeadroom, c.warp)
 	c.current = current
 	c.access.Unlock()
 	if len(c.address) > 0 {
