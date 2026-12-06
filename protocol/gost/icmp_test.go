@@ -39,3 +39,18 @@ func TestGostICMPRefusesDetour(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "icmp transport: `detour` is not supported")
 }
+
+// Without tls the icmp transport does not verify the node's certificate, so
+// it needs allow_insecure.
+func TestGostICMPWithoutTLSNeedsAllowInsecure(t *testing.T) {
+	t.Parallel()
+	options := option.GostOutboundOptions{
+		ServerOptions: option.ServerOptions{Server: "192.0.2.1"},
+		Transport:     "icmp",
+	}
+	_, err := newBox(t, option.Outbound{Type: C.TypeGost, Tag: "gost", Options: &options})
+	require.ErrorContains(t, err, "set allow_insecure to accept it")
+	options.AllowInsecure = true
+	_, err = newBox(t, option.Outbound{Type: C.TypeGost, Tag: "gost", Options: &options})
+	require.NoError(t, err)
+}

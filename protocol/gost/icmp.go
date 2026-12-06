@@ -56,7 +56,8 @@ func (h *Outbound) icmpSessionDialer(ctx context.Context, options option.GostOut
 		}
 	} else {
 		// A gost node without a certificate presents a self-signed one,
-		// and a gost client does not verify it by default.
+		// and a gost client does not verify it by default. NewOutbound
+		// accepts this only with allow_insecure.
 		tlsConfig = &tls.Config{
 			ServerName:         h.serverAddr.AddrString(),
 			InsecureSkipVerify: true,

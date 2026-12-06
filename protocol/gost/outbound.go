@@ -97,6 +97,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if options.ServerPort == 0 && transport != transportICMP {
 		return nil, E.New("missing server_port")
 	}
+	if reason := insecureTransport(transport, options); reason != "" {
+		if !options.AllowInsecure {
+			return nil, E.New(reason, "; set allow_insecure to accept it")
+		}
+		logger.Warn("allow_insecure: ", reason)
+	}
 	connector := options.Connector
 	if connector == "" {
 		connector = connectorHTTP
@@ -190,6 +196,33 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		return nil, err
 	}
 	return h, nil
+}
+
+// insecureTransport names why the transport leaves the CONNECT requests, and
+// so the destinations and the credentials, readable or forgeable on the path,
+// or returns "".
+func insecureTransport(transport string, options option.GostOutboundOptions) string {
+	tlsEnabled := options.TLS != nil && options.TLS.Enabled
+	switch transport {
+	case transportTCP:
+		if !tlsEnabled {
+			return "transport tcp without tls sends its requests in the clear"
+		}
+	case transportKCP:
+		kcpOptions := common.PtrValueOrDefault(options.KCP)
+		if kcpOptions.Key == "" || kcpOptions.Key == defaultKCPKey {
+			return "transport kcp with gost's default key, which is public"
+		}
+		switch kcpOptions.Crypt {
+		case "none", "xor":
+			return "transport kcp with crypt " + kcpOptions.Crypt + " sends its requests in the clear"
+		}
+	case transportICMP:
+		if !tlsEnabled {
+			return "transport icmp without tls does not verify the server's certificate"
+		}
+	}
+	return ""
 }
 
 func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
