@@ -41,7 +41,9 @@ type Manager struct {
 	closedConnections       list.List[TrackerMetadata]
 	closedUploadTotal       int64
 	closedDownloadTotal     int64
+	keepSources             bool
 	closedSourceTraffic     map[SourceKey]sourceTraffic
+	sourceFolds             uint64
 	closedOutboundTotal     map[string]OutboundStatistics
 
 	eventSubscriber *observable.Subscriber[ConnectionEvent]

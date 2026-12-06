@@ -262,6 +262,11 @@ func New(options Options) (*Box, error) {
 	}
 	if needClashAPI || needMetrics || needAPIService || options.PlatformLogWriter != nil {
 		trafficManager := trafficcontrol.NewManager()
+		// Per-source traffic is read by the Clash API's /stats/sources and
+		// by the metrics endpoint with sources.
+		if needClashAPI || needMetrics && experimentalOptions.Metrics.Sources {
+			trafficManager.KeepSourceStatistics()
+		}
 		service.MustRegisterPtr(ctx, trafficManager)
 		router.AppendTracker(trafficManager)
 		internalServices = append(internalServices, trafficManager)

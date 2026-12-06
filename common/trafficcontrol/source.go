@@ -23,9 +23,27 @@ type SourceStatistics struct {
 	Connections int
 }
 
+// closedSourceLimit is the most sources whose closed traffic the manager
+// keeps. When a new source would pass it, the sources whose traffic was
+// folded longest ago are forgotten, closedSourceLimit/8 at a time, so that a
+// box with many short-lived client addresses does not grow without end.
+const closedSourceLimit = 4096
+
 type sourceTraffic struct {
 	upload   int64
 	download int64
+	// folded is the value of Manager.sourceFolds when traffic was last
+	// folded into this source; a smaller one is older.
+	folded uint64
+}
+
+// KeepSourceStatistics makes the manager keep the traffic of closed
+// connections per source address, for SourceStatistics. Without it the
+// manager keeps only the totals, and SourceStatistics counts only the open
+// connections and the closed connections list. Call it before the manager
+// tracks a connection.
+func (m *Manager) KeepSourceStatistics() {
+	m.keepSources = true
 }
 
 func newSourceKey(metadata *TrackerMetadata) SourceKey {
@@ -44,21 +62,46 @@ func (m *Manager) foldClosed(metadata *TrackerMetadata) {
 	download := metadata.Download.Load()
 	m.closedUploadTotal += upload
 	m.closedDownloadTotal += download
+	if !m.keepSources {
+		return
+	}
 	if m.closedSourceTraffic == nil {
 		m.closedSourceTraffic = make(map[SourceKey]sourceTraffic)
 	}
 	key := newSourceKey(metadata)
-	traffic := m.closedSourceTraffic[key]
+	traffic, loaded := m.closedSourceTraffic[key]
+	if !loaded && len(m.closedSourceTraffic) >= closedSourceLimit {
+		m.forgetOldestSources()
+	}
+	m.sourceFolds++
 	traffic.upload += upload
 	traffic.download += download
+	traffic.folded = m.sourceFolds
 	m.closedSourceTraffic[key] = traffic
+}
+
+// forgetOldestSources drops the closedSourceLimit/8 sources whose traffic was
+// folded longest ago. It must be called with closedConnectionsAccess held.
+func (m *Manager) forgetOldestSources() {
+	folds := make([]uint64, 0, len(m.closedSourceTraffic))
+	for _, traffic := range m.closedSourceTraffic {
+		folds = append(folds, traffic.folded)
+	}
+	slices.Sort(folds)
+	newest := folds[closedSourceLimit/8-1]
+	for key, traffic := range m.closedSourceTraffic {
+		if traffic.folded <= newest {
+			delete(m.closedSourceTraffic, key)
+		}
+	}
 }
 
 // SourceStatistics returns the total traffic and the number of active
 // connections of each source address, the same totals that Total reports
-// split by client. With byInbound, a source is reported once for every
-// inbound it came through. DNS connections count towards the traffic but not
-// towards the active connections, as in the connections list.
+// split by client, when KeepSourceStatistics was called and no source was
+// forgotten. With byInbound, a source is reported once for every inbound it
+// came through. DNS connections count towards the traffic but not towards the
+// active connections, as in the connections list.
 func (m *Manager) SourceStatistics(byInbound bool) []SourceStatistics {
 	statistics := make(map[SourceKey]*SourceStatistics)
 	entry := func(key SourceKey) *SourceStatistics {
