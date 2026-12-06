@@ -234,25 +234,40 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 	if outbound == nil {
 		return nil, E.New("missing supported outbound")
 	}
-	if s.raceDelay > 0 && N.NetworkName(network) == N.NetworkTCP && len(s.group.raceMembers(N.NetworkTCP)) > 1 {
-		return s.raceDialContext(ctx, network, destination)
+	if s.raceDelay > 0 && N.NetworkName(network) == N.NetworkTCP {
+		if members := s.group.raceMembers(N.NetworkTCP); len(members) > 1 {
+			return s.raceDialContext(ctx, network, destination, members)
+		}
 	}
 	conn, err := s.metrics.DialContext(ctx, outbound, network, destination)
 	if err == nil {
 		return s.group.interruptGroup.NewConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
 	}
 	s.logger.ErrorContext(ctx, err)
-	if !E.IsClosedOrCanceled(err) && !adapter.IsDestinationError(err) {
-		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkName(network)))
-		s.PerformUpdateCheck()
-	}
+	s.memberFailed(outbound, N.NetworkName(network), err)
 	return nil, err
 }
 
-// raceDialContext is DialContext for a group that races. A dial that lost
-// the race and was canceled for it is not recorded as a failed dial.
-func (s *URLTest) raceDialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
-	conn, _, err := s.RaceDial(ctx, destination, func(ctx context.Context, member adapter.Outbound) (net.Conn, error) {
+// memberFailed drops the URL test history of the member whose connection
+// failed with err, unless err says nothing of the member, and selects again.
+// A member that is a loadbalance group, or selects one, already gave the
+// failure to its own circuit breaker; its health reaches this group through
+// its URL test history.
+func (s *URLTest) memberFailed(outbound adapter.Outbound, network string, err error) {
+	if E.IsClosedOrCanceled(err) || adapter.IsDestinationError(err) {
+		return
+	}
+	if realTag := failedTag(outbound, network); realTag != "" {
+		s.group.history.DeleteURLTestHistory(realTag)
+	}
+	s.PerformUpdateCheck()
+}
+
+// raceDialContext is DialContext for a group that races over members. A dial
+// that lost the race and was canceled for it is not recorded as a failed
+// dial.
+func (s *URLTest) raceDialContext(ctx context.Context, network string, destination M.Socksaddr, members []adapter.Outbound) (net.Conn, error) {
+	conn, _, err := s.raceDialMembers(ctx, destination, members, func(ctx context.Context, member adapter.Outbound) (net.Conn, error) {
 		start := time.Now()
 		conn, err := member.DialContext(ctx, network, destination)
 		if err == nil || ctx.Err() == nil {
@@ -281,10 +296,7 @@ func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (ne
 		return s.group.interruptGroup.NewPacketConn(conn, interrupt.IsExternalConnectionFromContext(ctx)), nil
 	}
 	s.logger.ErrorContext(ctx, err)
-	if !E.IsClosedOrCanceled(err) && !adapter.IsDestinationError(err) {
-		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkUDP))
-		s.PerformUpdateCheck()
-	}
+	s.memberFailed(outbound, N.NetworkUDP, err)
 	return nil, err
 }
 

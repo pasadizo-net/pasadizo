@@ -60,7 +60,7 @@ The test interval. `3m` will be used if empty.
 
 The timeout of one URL test. `15s` will be used if empty.
 
-A test that has no answer within it fails. A short timeout finds a dead path sooner: through a QUIC proxy whose packets are dropped, a test otherwise waits the full `15s`.
+A test that has no answer within it fails. A short timeout finds a dead path sooner: through a QUIC proxy whose packets are dropped, a test otherwise waits the full `15s`. With [`race_delay`](#race_delay), it is also how long the dial of an outbound that lost a race may take before the outbound is counted as without an answer.
 
 #### idle_timeout
 
@@ -92,7 +92,7 @@ On a line that loses packets, a short time can call a working path dead: a keep 
 
 #### race_delay
 
-Races the outbounds for a new TCP connection: the selected outbound is dialed first, and when it has not opened the connection within this time, the next available outbound is dialed beside it, and so on down the list with the same time between two outbounds. The first outbound that opens the connection carries it. The other dials are canceled, and a connection one of them still opens is closed. Disabled if empty; `500ms` is a good start, and it must be at least `10ms`.
+Races the outbounds for a new TCP connection: the selected outbound is dialed first, and when it has not opened the connection within this time, the next available outbound is dialed beside it, and so on down the list with the same time between two outbounds. The first outbound that opens the connection carries it. The other dials go on, as the next paragraphs describe, and a connection one of them still opens is closed. Disabled if empty; `500ms` is a good start, and it must be at least `10ms`.
 
 Without it, when the selected outbound dies between two tests, every new connection waits on it until the next test finds it. With it, a new connection waits `race_delay` and then opens through the next outbound. This is Happy Eyeballs ([draft-ietf-happy-happyeyeballs-v3](https://datatracker.ietf.org/doc/draft-ietf-happy-happyeyeballs-v3/)) with the outbounds in place of the addresses.
 
@@ -100,7 +100,7 @@ The outbounds a connection races over are the selected one, then the available o
 
 A dial that fails starts the next outbound at once, and that outbound is unavailable until its next successful test, as after a failed connection without a race. The connection fails only when every dial failed, with the last error. An outbound whose server answered that it could not reach the destination has not failed: no further outbound is started for that connection, and the outbound stays available.
 
-An outbound that was dialed before the winner and had no answer when the winner opened the connection has lost the race. One lost race changes nothing: the destination may be slow through that outbound alone. An outbound that loses for `3` different destinations within `10s` is unavailable until its next successful test, and the next outbound is selected. So one race changes neither the selected outbound nor what the [group webhook](/configuration/experimental/group-webhook/) reports.
+An outbound whose dial had no answer when the winner opened the connection has lost the race, but losing says nothing yet: on a lossy path one lost SYN or TLS packet costs the outbound a retransmit of about a second, and the next outbound wins in that time. So the dial of an outbound that lost goes on after the race, also when the connection has already closed, until [`timeout`](#timeout) has passed since it started. When it opens its connection in that time, the connection is closed and nothing is counted: the outbound is slow, not dead. When it fails, the outbound is unavailable until its next successful test, as above. When it still has no answer at the end of `timeout`, it is ended and counted, and an outbound counted for `3` different destinations within `10s` is unavailable until its next successful test, and the next outbound is selected. One destination counts once, since it may be slow through that outbound alone. So a race changes neither the selected outbound nor what the [group webhook](/configuration/experimental/group-webhook/) reports until an outbound really fails, and a dead selected outbound is found about `timeout` after the first connections that lost on it; a shorter `timeout` finds it sooner.
 
 Choose a time well above the usual time the first outbound takes to open a connection, or a second outbound is dialed for many connections that did not need it, which costs a handshake on that outbound each time.
 
