@@ -4,6 +4,11 @@ package masque
 // which Cloudflare WARP still requires next to the RFC 9297 setting.
 const settingH3Datagram00 = 0x276
 
+// WARPHTTP2ProtocolHeader is the header in which a client names the cf-connect-ip
+// protocol of a WARP tunnel over HTTP/2. WARP takes a plain CONNECT there, not an
+// extended CONNECT with :protocol, and carries packets in DATAGRAM capsules.
+const WARPHTTP2ProtocolHeader = "cf-connect-proto"
+
 // WARPHTTP3Settings returns the HTTP/3 settings a client must send in addition
 // to the standard ones to open a CONNECT-IP tunnel to Cloudflare WARP.
 func WARPHTTP3Settings() map[uint64]uint64 {

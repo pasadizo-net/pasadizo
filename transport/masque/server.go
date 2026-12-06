@@ -194,7 +194,7 @@ func (s *Server) NewTunnelRequest(ctx context.Context, request transportHTTP.Tun
 		s.logger.ErrorContext(ctx, E.Cause(err, "process connection from ", request.Source()))
 		return
 	}
-	current.session = newSession(s.ctx, stream, current, s.receivedPacketHeadroom)
+	current.session = newSession(s.ctx, stream, current, s.receivedPacketHeadroom, false)
 	current.queue = s.handler.NewOutboundQueue(func(packetBuffers []*buf.Buffer) {
 		err := current.writePackets(packetBuffers)
 		if err != nil {
