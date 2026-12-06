@@ -169,11 +169,22 @@ func (s *LoadBalance) Selected(network string) adapter.Outbound {
 	if s.group == nil {
 		return nil
 	}
-	candidates := s.candidates(network)
-	if len(candidates) == 0 {
-		return nil
+	// candidates(network)[0], without the slices it builds: RealTag calls
+	// this for each connection a parent group dials
+	tested := s.group.tested.Load()
+	var first adapter.Outbound
+	for _, detour := range s.group.outbounds {
+		if !common.Contains(detour.Network(), network) {
+			continue
+		}
+		if s.isHealthy(detour, network, tested) {
+			return detour
+		}
+		if first == nil {
+			first = detour
+		}
 	}
-	return candidates[0]
+	return first
 }
 
 func (s *LoadBalance) SelectedFor(network string, destination M.Socksaddr) adapter.Outbound {
@@ -315,12 +326,18 @@ func (s *LoadBalance) members(network string) (supported []adapter.Outbound, hea
 			continue
 		}
 		supported = append(supported, detour)
-		if s.group.history.LoadURLTestHistory(RealTag(detour, network)) != nil ||
-			(!tested && (s.breaker == nil || !s.breaker.isTripped(detour.Tag()))) {
+		if s.isHealthy(detour, network, tested) {
 			healthy = append(healthy, detour)
 		}
 	}
 	return
+}
+
+// isHealthy reports whether the member is healthy for the network, with
+// tested whether the group's first test round has completed.
+func (s *LoadBalance) isHealthy(detour adapter.Outbound, network string, tested bool) bool {
+	return s.group.history.LoadURLTestHistory(RealTag(detour, network)) != nil ||
+		(!tested && (s.breaker == nil || !s.breaker.isTripped(detour.Tag())))
 }
 
 func (s *LoadBalance) pick(candidates []adapter.Outbound, destination M.Socksaddr) adapter.Outbound {
