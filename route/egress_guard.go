@@ -77,12 +77,15 @@ func (g *EgressGuard) Guards(outbound string) bool {
 	return !g.excluded[outbound]
 }
 
+// sharedAddressSpace is the carrier-grade NAT range (RFC 6598).
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
 // alwaysAllowed are the addresses that never leave the local networks.
 func alwaysAllowed(address netip.Addr) bool {
 	return address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() ||
 		address.IsLinkLocalMulticast() || address.IsMulticast() || address.IsUnspecified() ||
 		address == netip.IPv4Unspecified() || address == netip.AddrFrom4([4]byte{255, 255, 255, 255}) ||
-		netip.MustParsePrefix("100.64.0.0/10").Contains(address)
+		sharedAddressSpace.Contains(address)
 }
 
 func (g *EgressGuard) loadSets() {
@@ -129,7 +132,22 @@ func (g *EgressGuard) Check(ctx context.Context, network string, destination net
 		return nil
 	}
 	network = N.NetworkName(network)
-	var outbound, domain string
+	outbound, domain := egressNames(ctx)
+	url := EgressURL(network, destination, domain)
+	g.registry.EgressBlocked(outbound, network, destination, domain, url)
+	// A dial after a DNS lookup lowers its log lines to debug; a refusal
+	// stays a warning.
+	g.logger.WarnContext(log.ContextWithOverrideLevel(ctx, log.LevelWarn), "refused ", network, " connection to ", url, " (", destination, ") through ", outbound)
+	return E.New("egress guard: ", destination, " is not an allowed address for a direct connection")
+}
+
+func (g *EgressGuard) Suppressed(ctx context.Context, network string, count int) {
+	outbound, _ := egressNames(ctx)
+	g.logger.WarnContext(log.ContextWithOverrideLevel(ctx, log.LevelWarn), "refused ", count, " more ", N.NetworkName(network), " packets through ", outbound, " to destinations not logged one by one")
+}
+
+// egressNames returns the outbound and the domain of the connection in ctx.
+func egressNames(ctx context.Context) (outbound string, domain string) {
 	if metadata := adapter.ContextFrom(ctx); metadata != nil {
 		outbound = metadata.Outbound
 		domain = metadata.Domain
@@ -137,12 +155,7 @@ func (g *EgressGuard) Check(ctx context.Context, network string, destination net
 			domain = metadata.Destination.Fqdn
 		}
 	}
-	url := EgressURL(network, destination, domain)
-	g.registry.EgressBlocked(outbound, network, destination, domain, url)
-	// A dial after a DNS lookup lowers its log lines to debug; a refusal
-	// stays a warning.
-	g.logger.WarnContext(log.ContextWithOverrideLevel(ctx, log.LevelWarn), "refused ", network, " connection to ", url, " (", destination, ") through ", outbound)
-	return E.New("egress guard: ", destination, " is not an allowed address for a direct connection")
+	return outbound, domain
 }
 
 // EgressURL names a refused destination the way a person would: the scheme

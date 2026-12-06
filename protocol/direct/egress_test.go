@@ -19,6 +19,8 @@ func (excludingGuard) Allowed(netip.Addr) bool { return false }
 
 func (excludingGuard) Check(context.Context, string, netip.AddrPort) error { return nil }
 
+func (excludingGuard) Suppressed(context.Context, string, int) {}
+
 func TestEgressGuardFor(t *testing.T) {
 	t.Parallel()
 	require.Nil(t, egressGuardFor(context.Background(), "direct"))

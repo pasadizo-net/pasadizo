@@ -104,3 +104,19 @@ func TestEgressURL(t *testing.T) {
 		require.Equal(t, test.url, EgressURL(test.network, netip.MustParseAddrPort(test.destination), test.domain))
 	}
 }
+
+// A guarded UDP socket asks the guard for every packet, so Allowed must stay
+// cheap and allocation free with a country-sized list.
+func BenchmarkEgressGuardAllowed(b *testing.B) {
+	var options option.EgressGuardOptions
+	for i := range 2000 {
+		options.IPCIDR = append(options.IPCIDR, netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(2 + i/256), byte(i), 0, 0}), 20))
+	}
+	guard, err := NewEgressGuard(context.Background(), nil, log.NewNOPFactory().NewLogger("egress-guard"), &options)
+	require.NoError(b, err)
+	addresses := []netip.Addr{netip.MustParseAddr("5.200.0.1"), netip.MustParseAddr("142.250.0.1")}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		guard.Allowed(addresses[i%2])
+	}
+}

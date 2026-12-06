@@ -5,8 +5,10 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/pasadizo-net/pasadizo/adapter"
+	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -27,26 +29,43 @@ func (d *DefaultDialer) allowedAddresses(ctx context.Context, network string, po
 	return allowed, nil
 }
 
-// egressPacketConn checks the destination of every packet a direct outbound
-// sends on an unconnected UDP socket. A refused destination is checked, and
-// so logged and counted, once per socket; its later packets fail with the
-// same error without a new log line.
+// A guarded UDP socket logs a refused destination once per window, and at
+// most egressLogLimit destinations per window. The refusals past the limit
+// are summed up in one line when the window ends or the socket closes. The
+// socket keeps no verdict for an allowed destination: the guard's own check
+// does not allocate, and so follows each update of its rule sets.
+const (
+	egressLogLimit  = 8
+	egressLogWindow = time.Minute
+)
+
+var errEgressRefused = E.New("egress guard: not an allowed address for a direct connection")
+
+// egressPacketConn checks the destination of every packet a guarded dialer
+// sends on an unconnected UDP socket.
 type egressPacketConn struct {
 	net.PacketConn
-	ctx     context.Context
-	guard   adapter.EgressGuard
-	access  sync.Mutex
-	refused map[netip.AddrPort]error
-	allowed map[netip.AddrPort]struct{}
+	ctx   context.Context
+	guard adapter.EgressGuard
+	now   func() time.Time
+
+	access      sync.Mutex
+	windowStart time.Time
+	logged      []egressRefusal
+	suppressed  int
 }
 
-func newEgressPacketConn(ctx context.Context, conn net.PacketConn, guard adapter.EgressGuard) net.PacketConn {
+type egressRefusal struct {
+	destination netip.AddrPort
+	err         error
+}
+
+func newEgressPacketConn(ctx context.Context, conn net.PacketConn, guard adapter.EgressGuard) *egressPacketConn {
 	return &egressPacketConn{
 		PacketConn: conn,
 		ctx:        ctx,
 		guard:      guard,
-		refused:    make(map[netip.AddrPort]error),
-		allowed:    make(map[netip.AddrPort]struct{}),
+		now:        time.Now,
 	}
 }
 
@@ -55,21 +74,47 @@ func (c *egressPacketConn) check(addr net.Addr) error {
 	if !destination.IsIP() {
 		return nil
 	}
-	addrPort := netip.AddrPortFrom(destination.Addr.Unmap(), destination.Port)
-	c.access.Lock()
-	defer c.access.Unlock()
-	if _, isAllowed := c.allowed[addrPort]; isAllowed {
+	address := destination.Addr.Unmap()
+	if c.guard.Allowed(address) {
 		return nil
 	}
-	if err, isRefused := c.refused[addrPort]; isRefused {
-		return err
+	return c.refuse(netip.AddrPortFrom(address, destination.Port))
+}
+
+// refuse fails a packet to a destination that the guard does not allow. The
+// guard logs and counts it when the destination is new in this window and
+// the window still has room.
+func (c *egressPacketConn) refuse(destination netip.AddrPort) error {
+	c.access.Lock()
+	defer c.access.Unlock()
+	if now := c.now(); now.Sub(c.windowStart) >= egressLogWindow {
+		c.reportSuppressed()
+		c.windowStart = now
+		c.logged = c.logged[:0]
 	}
-	if err := c.guard.Check(c.ctx, N.NetworkUDP, addrPort); err != nil {
-		c.refused[addrPort] = err
-		return err
+	for _, refusal := range c.logged {
+		if refusal.destination == destination {
+			return refusal.err
+		}
 	}
-	c.allowed[addrPort] = struct{}{}
-	return nil
+	if len(c.logged) >= egressLogLimit {
+		c.suppressed++
+		return errEgressRefused
+	}
+	err := c.guard.Check(c.ctx, N.NetworkUDP, destination)
+	if err == nil {
+		// The rule sets were updated between the two checks.
+		return nil
+	}
+	c.logged = append(c.logged, egressRefusal{destination, err})
+	return err
+}
+
+func (c *egressPacketConn) reportSuppressed() {
+	if c.suppressed > 0 {
+		c.guard.Suppressed(c.ctx, N.NetworkUDP, c.suppressed)
+		c.suppressed = 0
+	}
 }
 
 func (c *egressPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
@@ -77,6 +122,13 @@ func (c *egressPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 		return 0, err
 	}
 	return c.PacketConn.WriteTo(p, addr)
+}
+
+func (c *egressPacketConn) Close() error {
+	c.access.Lock()
+	c.reportSuppressed()
+	c.access.Unlock()
+	return c.PacketConn.Close()
 }
 
 func (c *egressPacketConn) Upstream() any {

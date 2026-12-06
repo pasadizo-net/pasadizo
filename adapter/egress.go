@@ -21,4 +21,7 @@ type EgressGuard interface {
 	// that fails the connection. The connection's metadata in ctx names the
 	// outbound and the domain in the log and the metrics.
 	Check(ctx context.Context, network string, destination netip.AddrPort) error
+	// Suppressed logs, in one line, count refusals that were not checked one
+	// by one: those past the log limit of a guarded UDP socket.
+	Suppressed(ctx context.Context, network string, count int)
 }

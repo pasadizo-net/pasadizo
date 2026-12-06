@@ -218,6 +218,8 @@ The addresses that a `direct` outbound may reach. A connection through a `direct
 
 The guard checks the address that the connection really goes to, after DNS: the address of a TCP connection, each destination of a UDP socket, and each ICMP flow. A name that resolves to several addresses is dialed on the allowed ones only, and is refused when none is allowed. Private, loopback, link-local, multicast, broadcast and shared (`100.64.0.0/10`) addresses are always allowed, so the local networks and their DNS servers stay reachable.
 
+A UDP socket can send to many destinations, so it logs and counts a refused destination once a minute, and at most eight destinations a minute. The refusals past that are summed up in one line at the end of the minute or when the socket closes. The guard keeps no verdict per destination, so an update of a rule-set applies to the sockets that are already open.
+
 Only `direct` outbounds are checked, all of them except those in `exclude_outbound`. A proxy outbound dials its server through a dialer of its own, which the guard does not see, so the server of a tunnel needs no entry here.
 
 The log line and the `sing_box_egress_guard_recent` metric name the refused destination as a URL: the scheme from the port (`https` for TCP 443, `http` for 80, `quic` for UDP 443, `dns` for 53, `icmp`, else the network and the port), then the domain of the connection, or its address when it had none. The path is never known, because the connection is refused before it sends a request.
