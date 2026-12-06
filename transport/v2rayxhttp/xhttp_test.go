@@ -827,6 +827,37 @@ func TestUnconnectedSessionLimits(t *testing.T) {
 	env.server.access.Unlock()
 }
 
+// TestStalledPostResponse never answers a post over HTTP/1.1: the client
+// connection must fail instead of waiting for the kernel.
+func TestStalledPostResponse(t *testing.T) {
+	checkGoroutines(t)
+	env := newTestEnv(t, testEnvOptions{})
+	env.client.postTimeout = 200 * time.Millisecond
+	env.setFront(func(writer http.ResponseWriter, request *http.Request, next http.Handler) {
+		if _, isPost := postSeq(request); isPost {
+			<-request.Context().Done()
+			return
+		}
+		next.ServeHTTP(writer, request)
+	})
+	clientConn, serverConn := env.dial(t)
+	defer clientConn.Close()
+	defer serverConn.Close()
+	_, err := clientConn.Write([]byte("data"))
+	require.NoError(t, err)
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := clientConn.Read(make([]byte, 1))
+		readErr <- err
+	}()
+	select {
+	case err = <-readErr:
+		require.ErrorContains(t, err, "post 0")
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the read did not fail")
+	}
+}
+
 func TestHostCheck(t *testing.T) {
 	checkGoroutines(t)
 	clientOptions := option.V2RayXHTTPOptions{Host: "other.example.org"}

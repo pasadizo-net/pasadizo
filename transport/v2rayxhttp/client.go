@@ -35,6 +35,13 @@ const (
 	// The server closes a connection after the same idle time.
 	maxIdleConnections = 32
 	idleConnTimeout    = 90 * time.Second
+	// The longest time a post has to send its body and get its response.
+	// Without it a post on a connection that died silently waits for the
+	// kernel to give up, about 15 minutes, and holds the uplink; HTTP/1.1 has
+	// no health check like the HTTP/2 ping. A post of the largest default size
+	// needs about 17 KB/s to finish in time. The GET request has no such
+	// limit: its response stays silent as long as the proxied connection does.
+	postTimeout = time.Minute
 	// The window of the uplink: a post is sent only when fewer than this many
 	// posts before it wait for their response. It bounds the memory of a
 	// connection and stays far below the 30 posts a server buffers by default.
@@ -49,12 +56,13 @@ const (
 var _ adapter.V2RayClientTransport = (*Client)(nil)
 
 type Client struct {
-	config     config
-	transport  atomic.Pointer[http.Transport]
-	requestURL url.URL
-	host       string
-	headers    http.Header
-	referer    string
+	config      config
+	postTimeout time.Duration
+	transport   atomic.Pointer[http.Transport]
+	requestURL  url.URL
+	host        string
+	headers     http.Header
+	referer     string
 
 	access sync.Mutex
 	conns  map[*clientConn]struct{}
@@ -66,9 +74,10 @@ func NewClient(ctx context.Context, dialer N.Dialer, serverAddr M.Socksaddr, opt
 		return nil, err
 	}
 	client := &Client{
-		config:  config,
-		headers: options.Headers.Build(),
-		conns:   make(map[*clientConn]struct{}),
+		config:      config,
+		postTimeout: postTimeout,
+		headers:     options.Headers.Build(),
+		conns:       make(map[*clientConn]struct{}),
 	}
 	// net/http takes the HTTP version from the ALPN result of each connection,
 	// so the server (a CDN) chooses between HTTP/2 and HTTP/1.1. Without TLS
@@ -208,6 +217,8 @@ func (c *Client) DialContext(ctx context.Context) (net.Conn, error) {
 }
 
 func (c *Client) post(ctx context.Context, sessionID string, seq uint64, payload []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, c.postTimeout)
+	defer cancel()
 	request, err := c.newRequest(ctx, http.MethodPost, sessionID, strconv.FormatUint(seq, 10), payload)
 	if err != nil {
 		return err
