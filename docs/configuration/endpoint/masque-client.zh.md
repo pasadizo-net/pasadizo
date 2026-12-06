@@ -135,7 +135,9 @@ HTTP/3 需要 TLS。
 
 CONNECT-IP 请求使用 `cf-connect-ip` 协议而不是 `connect-ip`，并且 HTTP/3 设置中额外包含 draft-ietf-masque-h3-datagram-00 的 `SETTINGS_H3_DATAGRAM`（`0x276`）。
 
-需要 HTTP/3，并隐含 `disable_version_fallback`。
+在 HTTP/2 上，请求是普通的 `CONNECT`，在 `cf-connect-proto` 请求头中指定 `cf-connect-ip`，而不是扩展 `CONNECT`；数据包以 DATAGRAM capsule 在流上传输，capsule 中是不带 context ID 的裸 IP 数据包。在 UDP 被阻断时，可以借此通过 TCP 连接 WARP。
+
+需要 HTTP/2 或 HTTP/3。当 `version` 为 3 或未设置时，如果 HTTP/3 不可用，客户端会回退到 HTTP/2，除非设置了 `disable_version_fallback`。永远不会回退到 HTTP/1。
 
 设备需要先在 WARP 注册。
 在 [TLS](/zh/configuration/shared/tls/#出站) 中将注册的密钥及其证书用作 `client_key` 和 `client_certificate`，并使用 `certificate_public_key_sha256` 固定端点公钥。

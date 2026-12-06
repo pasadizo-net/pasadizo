@@ -54,6 +54,10 @@ type ClientOptions struct {
 	HTTP2Options           option.HTTP2Options
 	HTTP3Options           option.QUICOptions
 	HTTP3Settings          map[uint64]uint64
+	// HTTP2ProtocolHeader makes a tunnel over HTTP/2 a plain CONNECT that names its
+	// protocol in this header, instead of an extended CONNECT with :protocol, as
+	// Cloudflare WARP expects. Such a tunnel never falls back to HTTP/1.
+	HTTP2ProtocolHeader string
 }
 
 type http3Client interface {
@@ -84,6 +88,7 @@ type Client struct {
 	headers                         http.Header
 	version                         int
 	disableVersionFallback          bool
+	http2ProtocolHeader             string
 	http2Transport                  *http2.Transport
 	http2Access                     sync.Mutex
 	http2Sessions                   []*http2Session
@@ -150,6 +155,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		headers:                options.Headers.Clone(),
 		version:                options.Version,
 		disableVersionFallback: options.DisableVersionFallback,
+		http2ProtocolHeader:    options.HTTP2ProtocolHeader,
 		concealed:              options.ConcealedAuth,
 	}
 	if client.headers != nil {

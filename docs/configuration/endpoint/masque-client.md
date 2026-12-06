@@ -146,7 +146,9 @@ Connect to the Cloudflare WARP MASQUE endpoint.
 
 The CONNECT-IP request uses the `cf-connect-ip` protocol instead of `connect-ip`, and the HTTP/3 settings also include `SETTINGS_H3_DATAGRAM` (`0x276`) of draft-ietf-masque-h3-datagram-00.
 
-Requires HTTP/3, and `disable_version_fallback` is implied.
+Over HTTP/2, the request is a plain `CONNECT` that names `cf-connect-ip` in the `cf-connect-proto` header instead of an extended `CONNECT`, and packets go in DATAGRAM capsules on the stream, as bare IP packets with no context ID. This is how WARP is reached over TCP where UDP is blocked.
+
+Requires HTTP/2 or HTTP/3. With `version` 3 or unset, the client falls back to HTTP/2 when HTTP/3 is unavailable, unless `disable_version_fallback` is set. It never falls back to HTTP/1.
 
 The device must be registered with WARP first.
 Use the enrolled key and its certificate as `client_key` and `client_certificate`, and pin the endpoint key with `certificate_public_key_sha256` in [TLS](/configuration/shared/tls/#outbound).
