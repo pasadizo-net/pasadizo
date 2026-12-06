@@ -8,15 +8,16 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"net"
+	"net/netip"
 	"time"
 
+	"github.com/pasadizo-net/pasadizo/common/dialer"
+	"github.com/pasadizo-net/pasadizo/common/listener"
 	aTLS "github.com/pasadizo-net/pasadizo/common/tls"
 	"github.com/pasadizo-net/pasadizo/option"
 	"github.com/sagernet/quic-go"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
-
-	"golang.org/x/net/icmp"
 )
 
 // The defaults of gost's icmp dialer.
@@ -30,6 +31,13 @@ var defaultICMPNextProtos = []string{"h3", "quic/v1"}
 func (h *Outbound) icmpSessionDialer(ctx context.Context, options option.GostOutboundOptions) (func(ctx context.Context) (session, error), error) {
 	if !h.serverAddr.IsIPv4() {
 		return nil, E.New("icmp transport: server must be an IPv4 address")
+	}
+	if options.Detour != "" {
+		return nil, E.New("icmp transport: `detour` is not supported, the raw ICMP socket cannot go through another outbound")
+	}
+	listen, err := icmpListener(ctx, options.DialerOptions)
+	if err != nil {
+		return nil, err
 	}
 	var tlsConfig *tls.Config
 	if options.TLS != nil && options.TLS.Enabled {
@@ -71,14 +79,37 @@ func (h *Outbound) icmpSessionDialer(ctx context.Context, options option.GostOut
 		quicConfig.MaxIdleTimeout = defaultICMPIdleTimeout
 	}
 	return func(ctx context.Context) (session, error) {
-		return h.newICMPSession(ctx, tlsConfig, quicConfig)
+		return h.newICMPSession(ctx, listen, tlsConfig, quicConfig)
+	}, nil
+}
+
+// icmpListener returns a function that opens the raw ICMP socket with the
+// controls of the dial fields, as a direct dialer applies them:
+// bind_interface, routing_mark, the automatic interface and default mark of
+// the route, inet4_bind_address and netns. Without them the echo requests
+// would follow the default route, which a TUN with auto_route points back
+// into Pasadizo.
+func icmpListener(ctx context.Context, options option.DialerOptions) (func(ctx context.Context) (net.PacketConn, error), error) {
+	defaultDialer, err := dialer.NewDefault(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	listenConfig := net.ListenConfig{Control: defaultDialer.ICMPControl()}
+	address := netip.IPv4Unspecified()
+	if options.Inet4BindAddress != nil {
+		address = options.Inet4BindAddress.Build(address)
+	}
+	return func(ctx context.Context) (net.PacketConn, error) {
+		return listener.ListenNetworkNamespace[net.PacketConn](ctx, options.NetNs, func() (net.PacketConn, error) {
+			return listenConfig.ListenPacket(ctx, "ip4:icmp", address.String())
+		})
 	}, nil
 }
 
 // newICMPSession opens a QUIC connection to the node over ICMP echo, as
 // gost's icmp dialer does. The raw ICMP socket needs CAP_NET_RAW.
-func (h *Outbound) newICMPSession(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.Config) (session, error) {
-	rawConn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
+func (h *Outbound) newICMPSession(ctx context.Context, listen func(ctx context.Context) (net.PacketConn, error), tlsConfig *tls.Config, quicConfig *quic.Config) (session, error) {
+	rawConn, err := listen(ctx)
 	if err != nil {
 		return nil, E.Cause(err, "listen icmp")
 	}

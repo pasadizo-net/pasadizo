@@ -123,7 +123,7 @@ The listener of the gost service:
 | `kcp`     | `kcp`. smux runs over a [KCP](https://github.com/xtaci/kcp-go) session over UDP. See [kcp](#kcp).          |
 | `icmp`    | `icmp`. QUIC runs over ICMP echo requests. See [icmp](#icmp).                                               |
 
-The `icmp` transport opens a raw ICMP socket, which needs `CAP_NET_RAW` or root, sends from the address of the default route and ignores the dial fields. `server` must be an IPv4 address. It needs a build with QUIC.
+The `icmp` transport opens a raw ICMP socket, which needs `CAP_NET_RAW` or root. The socket takes the dial fields that apply to a socket, as a `direct` outbound does: `bind_interface`, `routing_mark`, `inet4_bind_address`, `netns`, and the `auto_detect_interface` and `default_mark` of the route, so its echo requests do not loop back into a TUN with `auto_route`. `detour` is refused, because a raw socket cannot go through another outbound. `server` must be an IPv4 address. It needs a build with QUIC.
 
 #### connector
 
