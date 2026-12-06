@@ -155,9 +155,9 @@ func (e *Endpoint) Start(postStart bool) error {
 	}
 	var bind conn.Bind
 	udpListener, isUDPListener := common.Cast[dialer.UDPListener](e.options.Dialer)
-	if isUDPListener && e.options.Noise != nil {
-		return E.New("noise requires a single peer and no listen_port")
-	}
+	// Noise is sent by the client bind, which also carries a single peer
+	// without a listen port over the default dialer.
+	isUDPListener = isUDPListener && e.options.Noise == nil
 	if isUDPListener {
 		listenerControl, egressEnabled := udpListener.UDPListenerControl()
 		standardBind := conn.NewStdNetBind(listenerControl).(*conn.StdNetBind)
