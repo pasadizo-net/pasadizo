@@ -39,6 +39,13 @@
 
   "workers": 0,
   "on_demand": false,
+  "noise": {
+    "count": 0,
+    "min_size": 40,
+    "max_size": 70,
+    "delay": "",
+    "packets": []
+  },
 
   ... // 拨号字段
 }
@@ -138,6 +145,34 @@ WireGuard worker 数量。
 !!! question "自 sing-box 1.15.0 起"
 
 允许该 endpoint 在需要时断开连接。
+
+#### noise
+
+!!! question "仅 Pasadizo"
+
+在每次握手发起之前发送给对等方的数据包，用于向能识别 WireGuard 握手的观察者掩盖流量的开头。这些数据包不是 WireGuard 消息，标准的对等方会丢弃它们，因此对等方无需修改。
+
+需要单个对等方，且不能设置 `listen_port`。
+
+#### noise.count
+
+随机字节数据包的数量。随机数据包的首字节不会是 1 到 4（WireGuard 消息类型）。
+
+最多 128。
+
+#### noise.min_size
+
+#### noise.max_size
+
+随机数据包的大小范围（字节）。默认 `40` 到 `70`，最大 1280。
+
+#### noise.delay
+
+两个噪声数据包之间的延迟，最多 `1s`。默认无延迟。
+
+#### noise.packets
+
+在随机数据包之前发送的数据包（十六进制），例如用于模仿其他协议的首个数据包。
 
 ### UDP NAT 字段
 

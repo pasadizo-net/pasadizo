@@ -20,7 +20,16 @@ type WireGuardEndpointOptions struct {
 	UDPNATMax    uint32                           `json:"udp_nat_max,omitempty"`
 	Workers      int                              `json:"workers,omitempty"`
 	OnDemand     bool                             `json:"on_demand,omitempty"`
+	Noise        *WireGuardNoiseOptions           `json:"noise,omitempty"`
 	DialerOptions
+}
+
+type WireGuardNoiseOptions struct {
+	Count   int                        `json:"count,omitempty"`
+	MinSize int                        `json:"min_size,omitempty"`
+	MaxSize int                        `json:"max_size,omitempty"`
+	Delay   badoption.Duration         `json:"delay,omitempty"`
+	Packets badoption.Listable[string] `json:"packets,omitempty"`
 }
 
 type WireGuardPeer struct {
