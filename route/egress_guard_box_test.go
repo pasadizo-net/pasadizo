@@ -32,7 +32,7 @@ func TestEgressGuardRefusalSurvivesBypass(t *testing.T) {
 				EgressGuard: &option.EgressGuardOptions{IPCIDR: badoption.Listable[netip.Prefix]{netip.MustParsePrefix("2.144.0.0/14")}},
 				Rules: []option.Rule{{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{
 					RawDefaultRule: option.RawDefaultRule{Network: badoption.Listable[string]{N.NetworkICMP}},
-					RuleAction: option.RuleAction{Action: C.RuleActionTypeBypass, BypassOptions: option.RouteActionOptions{Outbound: "direct"}},
+					RuleAction:     option.RuleAction{Action: C.RuleActionTypeBypass, BypassOptions: option.RouteActionOptions{Outbound: "direct"}},
 				}}},
 			},
 		},

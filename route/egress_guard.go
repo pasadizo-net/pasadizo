@@ -78,11 +78,11 @@ func NewEgressGuard(ctx context.Context, router adapter.Router, logger log.Conte
 	return &EgressGuard{
 		excluded:    excluded,
 		excludedDNS: excludedDNS,
-		router:   router,
-		logger:   logger,
-		registry: metrics.FromContext(ctx),
-		ruleSets: options.RuleSet,
-		prefixes: prefixes,
+		router:      router,
+		logger:      logger,
+		registry:    metrics.FromContext(ctx),
+		ruleSets:    options.RuleSet,
+		prefixes:    prefixes,
 	}, nil
 }
 
