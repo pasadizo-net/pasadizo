@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unsafe"
@@ -47,6 +48,7 @@ type RealityClientConfig struct {
 	uClient   *UTLSClientConfig
 	publicKey []byte
 	shortID   [8]byte
+	spiderX   string
 }
 
 func NewRealityClient(ctx context.Context, logger logger.ContextLogger, serverAddress string, options option.OutboundTLSOptions) (Config, error) {
@@ -65,6 +67,17 @@ func newRealityClient(ctx context.Context, logger logger.ContextLogger, serverAd
 	if err != nil {
 		return nil, err
 	}
+	if options.Reality.X25519MLKEM768 != nil {
+		utlsClient := uClient.(*UTLSClientConfig)
+		utlsClient.fingerprint, err = withX25519MLKEM768(utlsClient.fingerprint, *options.Reality.X25519MLKEM768)
+		if err != nil {
+			return nil, err
+		}
+	}
+	spiderX := options.Reality.SpiderX
+	if spiderX != "" && !strings.HasPrefix(spiderX, "/") {
+		return nil, E.New("spider_x must start with /")
+	}
 
 	publicKey, err := base64.RawURLEncoding.DecodeString(options.Reality.PublicKey)
 	if err != nil {
@@ -82,7 +95,7 @@ func newRealityClient(ctx context.Context, logger logger.ContextLogger, serverAd
 		return nil, E.New("invalid short_id")
 	}
 
-	var config Config = &RealityClientConfig{ctx, uClient.(*UTLSClientConfig), publicKey, shortID}
+	var config Config = &RealityClientConfig{ctx, uClient.(*UTLSClientConfig), publicKey, shortID, spiderX}
 	if options.KernelRx || options.KernelTx {
 		if !C.IsLinux {
 			return nil, E.New("kTLS is only supported on Linux")
@@ -175,9 +188,9 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	if keyShareKeys == nil {
 		return nil, E.New("nil KeyShareKeys")
 	}
-	ecdheKey := keyShareKeys.Ecdhe
+	ecdheKey := realityAuthKey(keyShareKeys)
 	if ecdheKey == nil {
-		return nil, E.New("nil ecdheKey")
+		return nil, E.New("the uTLS fingerprint has no X25519 key share")
 	}
 	authKey, err := ecdheKey.ECDH(publicKey)
 	if err != nil {
@@ -210,7 +223,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	}
 
 	if !verifier.verified {
-		go realityClientFallback(e.ctx, e.HandshakeTimeout(), uConn, e.uClient.ServerName(), e.uClient.fingerprint.userAgent)
+		go realityClientFallback(e.ctx, e.HandshakeTimeout(), uConn, e.uClient.ServerName(), e.spiderX, e.uClient.fingerprint.userAgent)
 		return nil, errRealityVerificationFailed
 	}
 
@@ -218,7 +231,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	return &realityClientConnWrapper{uConn}, nil
 }
 
-func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net.Conn, serverName string, userAgent string) {
+func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net.Conn, serverName string, path string, userAgent string) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -239,7 +252,7 @@ func realityClientFallback(ctx context.Context, timeout time.Duration, uConn net
 	if serverAddress.IsIPv6() {
 		host = "[" + host + "]"
 	}
-	request, err := http.NewRequestWithContext(ctx, "GET", "https://"+host, nil)
+	request, err := http.NewRequestWithContext(ctx, "GET", "https://"+host+path, nil)
 	if err != nil {
 		return
 	}
@@ -259,6 +272,7 @@ func (e *RealityClientConfig) Clone() Config {
 		e.uClient.Clone().(*UTLSClientConfig),
 		e.publicKey,
 		e.shortID,
+		e.spiderX,
 	}
 }
 
@@ -342,4 +356,98 @@ func (c *realityClientConnWrapper) ReaderReplaceable() bool {
 
 func (c *realityClientConnWrapper) WriterReplaceable() bool {
 	return false
+}
+
+// realityAuthKey is the private key of the X25519 share that authenticates the
+// client. A hello that has only the X25519MLKEM768 hybrid share uses its X25519
+// half, as Xray does; the REALITY server falls back to that half when it finds
+// no X25519 share.
+func realityAuthKey(keys *utls.KeySharePrivateKeys) *ecdh.PrivateKey {
+	if keys.Ecdhe != nil {
+		return keys.Ecdhe
+	}
+	return keys.MlkemEcdhe
+}
+
+// withX25519MLKEM768 returns the fingerprint with an X25519MLKEM768 key share
+// in front of its X25519 share (enabled) or with no X25519MLKEM768 at all.
+// Xray-core 26.9.8 and later reject a REALITY ClientHello that has no
+// X25519MLKEM768 share before its X25519 share; older servers may need the
+// share removed. A preset becomes a custom hello, so that uTLS does not build
+// the preset again over the changed spec.
+func withX25519MLKEM768(fingerprint uTLSFingerprint, enabled bool) (uTLSFingerprint, error) {
+	base := fingerprint.spec
+	if base == nil {
+		id := fingerprint.id
+		if _, err := utls.UTLSIdToSpec(id); err != nil {
+			return uTLSFingerprint{}, E.Cause(err, "x25519mlkem768")
+		}
+		base = func() *utls.ClientHelloSpec {
+			spec, _ := utls.UTLSIdToSpec(id)
+			return &spec
+		}
+		fingerprint.id = utls.ClientHelloID{Client: utls.HelloCustom.Client, Version: id.Str()}
+	}
+	if !slices.ContainsFunc(base().Extensions, func(extension utls.TLSExtension) bool {
+		_, isKeyShare := extension.(*utls.KeyShareExtension)
+		return isKeyShare
+	}) {
+		return uTLSFingerprint{}, E.New("x25519mlkem768: the uTLS fingerprint has no TLS 1.3 key share")
+	}
+	fingerprint.spec = func() *utls.ClientHelloSpec {
+		spec := base()
+		setX25519MLKEM768(spec, enabled)
+		return spec
+	}
+	return fingerprint, nil
+}
+
+// setX25519MLKEM768 puts X25519MLKEM768 in front of the other groups of the
+// spec's supported groups and key shares, or removes it from both.
+func setX25519MLKEM768(spec *utls.ClientHelloSpec, enabled bool) {
+	for _, extension := range spec.Extensions {
+		switch extension := extension.(type) {
+		case *utls.SupportedCurvesExtension:
+			extension.Curves = placeFirst(extension.Curves, enabled,
+				func(curve utls.CurveID) utls.CurveID { return curve }, utls.X25519MLKEM768)
+		case *utls.KeyShareExtension:
+			shares := placeFirst(extension.KeyShares, enabled,
+				func(share utls.KeyShare) utls.CurveID { return share.Group }, utls.KeyShare{Group: utls.X25519MLKEM768})
+			if !enabled {
+				// Firefox marks its X25519 share to reuse the X25519 key of the
+				// hybrid share; with no hybrid share it needs a key of its own.
+				for i := range shares {
+					if !isGREASEGroup(shares[i].Group) && len(shares[i].Data) == 1 {
+						shares[i].Data = nil
+					}
+				}
+			}
+			extension.KeyShares = shares
+		}
+	}
+}
+
+// placeFirst moves the X25519MLKEM768 element of the list, or the given one
+// when the list has none, behind the leading GREASE values, where a browser
+// puts its preferred group (enabled), or removes it (not enabled). A moved
+// element keeps its data: Firefox marks its hybrid share for reuse.
+func placeFirst[T any](list []T, enabled bool, group func(T) utls.CurveID, element T) []T {
+	index := slices.IndexFunc(list, func(e T) bool { return group(e) == utls.X25519MLKEM768 })
+	if index >= 0 {
+		element = list[index]
+		list = slices.Delete(slices.Clone(list), index, index+1)
+	}
+	if !enabled {
+		return list
+	}
+	first := slices.IndexFunc(list, func(e T) bool { return !isGREASEGroup(group(e)) })
+	if first < 0 {
+		first = len(list)
+	}
+	return slices.Insert(list, first, element)
+}
+
+// isGREASEGroup reports whether the group is a GREASE value (RFC 8701).
+func isGREASEGroup(group utls.CurveID) bool {
+	return group&0x0f0f == 0x0a0a && group>>8 == group&0xff
 }

@@ -255,4 +255,11 @@ type OutboundRealityOptions struct {
 	Enabled   bool   `json:"enabled,omitempty"`
 	PublicKey string `json:"public_key,omitempty"`
 	ShortID   string `json:"short_id,omitempty"`
+	// X25519MLKEM768, when set, puts an X25519MLKEM768 key share in front of
+	// the fingerprint's X25519 share (true) or removes it (false). Unset keeps
+	// the fingerprint as it is.
+	X25519MLKEM768 *bool `json:"x25519mlkem768,omitempty"`
+	// SpiderX is the path of the request the client sends to the real server
+	// when the REALITY verification fails.
+	SpiderX string `json:"spider_x,omitempty"`
 }

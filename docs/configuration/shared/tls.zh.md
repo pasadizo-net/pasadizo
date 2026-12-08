@@ -159,7 +159,9 @@ icon: material/new-box
   "reality": {
     "enabled": false,
     "public_key": "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",
-    "short_id": "0123456789abcdef"
+    "short_id": "0123456789abcdef",
+    "x25519mlkem768": true,
+    "spider_x": "/"
   }
 }
 ```
@@ -836,6 +838,30 @@ ACME DNS01 验证字段。如果配置，将禁用其他验证方法。
 ==必填==
 
 一个零到八位的十六进制字符串。
+
+#### x25519mlkem768
+
+==仅客户端==
+
+!!! question "仅 Pasadizo"
+
+    上游 sing-box 不支持此字段。
+
+在指纹的 `X25519` 密钥共享之前加入 `X25519MLKEM768` 密钥共享（`true`），或将其移除（`false`）。留空则保持指纹的 ClientHello 不变。
+
+Xray-core 26.9.8 及更高版本拒绝在 `X25519` 之前没有 `X25519MLKEM768` 密钥共享的 REALITY ClientHello，并将其转发到真实网站。`chrome`、`firefox` 和 `safari` 已发送此密钥共享，`ios`、`edge`、`qq` 和 `chrome_133` 则没有，因此连接此类服务器时需要 `true`。`false` 用于不支持此密钥共享的旧服务器。分享链接中对应 `support-x25519mlkem768`。
+
+没有 TLS 1.3 密钥共享的指纹（`android`、`360`）不能使用此选项。
+
+#### spider_x
+
+==仅客户端==
+
+!!! question "仅 Pasadizo"
+
+    上游 sing-box 不支持此字段。
+
+REALITY 验证失败时，客户端向真实网站发送的请求路径，使失败的连接看起来像浏览器的连接。必须以 `/` 开头。留空则请求 `/`。分享链接中对应 `spx`。
 
 #### max_time_difference
 
