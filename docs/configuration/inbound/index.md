@@ -37,6 +37,7 @@
 | `tproxy`      | [TProxy](./tproxy/)           | :material-close: |
 | `cloudflared` | [Cloudflared](./cloudflared/) | :material-close: |
 | `tailcat`     | [Tailcat](./tailcat/)         | :material-close: |
+| `icmp-tunnel` | [ICMP Tunnel](./icmp-tunnel/) | :material-close: |
 
 #### tag
 

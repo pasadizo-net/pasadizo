@@ -43,6 +43,7 @@
 | `fallback`     | [Fallback](./fallback/)         |
 | `naive`        | [NaiveProxy](./naive/)          |
 | `gost`         | [gost](./gost/)                 |
+| `icmp-tunnel`  | [ICMP Tunnel](./icmp-tunnel/)   |
 
 #### tag
 
