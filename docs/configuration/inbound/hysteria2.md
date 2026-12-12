@@ -182,6 +182,8 @@ HTTP3 server behavior (Object configuration) when authentication fails.
 | `proxy`  | As a reverse proxy          | `url`, `rewrite_host`               |
 | `string` | Reply with a fixed response | `status_code`, `headers`, `content` |
 
+`file` and `string` answer a `CONNECT` request with `405 Method Not Allowed`, as a web server does, and not with a response that a client takes for an open proxy. `proxy` forwards `CONNECT` to the target and returns its response.
+
 Conflict with `masquerade`.
 
 A 404 page will be returned if masquerade is not configured.

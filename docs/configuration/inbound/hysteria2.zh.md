@@ -154,6 +154,8 @@ HTTP3 服务器认证失败时的行为 （对象配置）。
 | `proxy`  | 作为反向代理  | `url`, `rewrite_host`               |
 | `string` | 返回固定响应  | `status_code`, `headers`, `content` |
 
+`file` 和 `string` 对 `CONNECT` 请求返回 `405 Method Not Allowed`，与 Web 服务器相同，客户端不会将其视为开放代理。`proxy` 将 `CONNECT` 转发至目标并返回其响应。
+
 如果 masquerade 未配置，则返回 404 页。
 
 与 `masquerade` 冲突。

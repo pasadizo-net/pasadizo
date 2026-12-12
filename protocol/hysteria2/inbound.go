@@ -86,7 +86,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			if err != nil && !os.IsNotExist(err) {
 				return nil, E.Cause(err, "read masquerade directory")
 			}
-			masqueradeHandler = http.FileServer(http.Dir(masqueradeDirectory))
+			masqueradeHandler = rejectConnect(http.FileServer(http.Dir(masqueradeDirectory)))
 		case C.Hysterai2MasqueradeTypeProxy:
 			masqueradeURL, err := url.Parse(options.Masquerade.ProxyOptions.URL)
 			if err != nil {
@@ -104,7 +104,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 				},
 			}
 		case C.Hysterai2MasqueradeTypeString:
-			masqueradeHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			masqueradeHandler = rejectConnect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if options.Masquerade.StringOptions.StatusCode != 0 {
 					w.WriteHeader(options.Masquerade.StringOptions.StatusCode)
 				}
@@ -114,7 +114,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 					}
 				}
 				w.Write([]byte(options.Masquerade.StringOptions.Content))
-			})
+			}))
 		default:
 			return nil, E.New("unknown masquerade type: ", options.Masquerade.Type)
 		}
