@@ -6319,6 +6319,15 @@
       },
       "additionalProperties": false
     },
+    "Hysteria2FakeTCPOptions": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "Hysteria2InboundMultipath": {
       "type": "object",
       "properties": {
@@ -7406,6 +7415,9 @@
             },
             "multipath": {
               "$ref": "#/$defs/Hysteria2InboundMultipath"
+            },
+            "fake_tcp": {
+              "$ref": "#/$defs/Hysteria2FakeTCPOptions"
             },
             "careful_resume": {
               "$ref": "#/$defs/Hysteria2CarefulResumeOptions"
@@ -13118,6 +13130,9 @@
             },
             "multipath": {
               "$ref": "#/$defs/Hysteria2OutboundMultipath"
+            },
+            "fake_tcp": {
+              "$ref": "#/$defs/Hysteria2FakeTCPOptions"
             },
             "careful_resume": {
               "$ref": "#/$defs/Hysteria2CarefulResumeOptions"
