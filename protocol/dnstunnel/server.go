@@ -120,7 +120,7 @@ func (c *serverConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	packet := make([]byte, len(p))
 	copy(packet, p)
 	select {
-	case c.client(id).queue <- packet:
+	case c.client(id, true).queue <- packet:
 	default:
 	}
 	return len(p), nil
@@ -139,11 +139,17 @@ func (c *serverConn) SetDeadline(t time.Time) error      { return nil }
 func (c *serverConn) SetReadDeadline(t time.Time) error  { return nil }
 func (c *serverConn) SetWriteDeadline(t time.Time) error { return nil }
 
-func (c *serverConn) client(id clientID) *serverClient {
+// client returns the state of a client. Only KCP, through WriteTo, creates
+// it: a query with a client ID that has no session gets an empty answer, so
+// random client IDs cost no memory.
+func (c *serverConn) client(id clientID, create bool) *serverClient {
 	c.clientAccess.Lock()
 	defer c.clientAccess.Unlock()
 	client := c.clients[id]
 	if client == nil {
+		if !create {
+			return nil
+		}
 		client = &serverClient{queue: make(chan []byte, queueSize)}
 		c.clients[id] = client
 	}
@@ -238,15 +244,22 @@ func (c *serverConn) handleQuery(packet []byte, addr net.Addr) {
 		return
 	}
 	client := clientID(payload[:clientIDLength])
+	var carried bool
 	_, err := parseUpstream(payload, func(packet []byte) {
+		carried = true
 		c.queueIncoming(packet, client)
 	}, func(f fragment) {
 		if packet := c.reassembler.add(client, f, time.Now()); packet != nil {
+			carried = true
 			c.queueIncoming(packet, client)
 		}
 	})
 	if err != nil {
 		c.logger.Debug("query from ", addr, ": ", err)
+	}
+	if carried {
+		// KCP answers what the query carried: wait for it.
+		c.client(client, true)
 	}
 	capacity := answerCapacity(question.Type, question.Name, size, edns, c.options.codec)
 	if capacity < minAnswerCapacity {
@@ -283,7 +296,11 @@ func (c *serverConn) answerLoop() {
 				return
 			}
 		}
-		client := c.client(current.client)
+		client := c.client(current.client, false)
+		if client == nil {
+			c.writeResponse(&current.query, dnsmessage.RCodeSuccess, true, []byte{}, current.edns, current.addr)
+			continue
+		}
 		payload := make([]byte, 0, current.capacity)
 		room := func() int { return current.capacity - len(payload) }
 		timer.Reset(maxResponseDelay)
