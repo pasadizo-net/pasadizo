@@ -28,6 +28,7 @@ type Hysteria2InboundOptions struct {
 	BrutalDebug bool                       `json:"brutal_debug,omitempty"`
 	Realm       *Hysteria2InboundRealm     `json:"realm,omitempty"`
 	Multipath   *Hysteria2InboundMultipath `json:"multipath,omitempty"`
+	FakeTCP     *Hysteria2FakeTCPOptions   `json:"fake_tcp,omitempty"`
 
 	CarefulResume *Hysteria2CarefulResumeOptions `json:"careful_resume,omitempty"`
 
@@ -64,6 +65,13 @@ type Hysteria2CarefulResumeOptions struct {
 	Enabled   bool               `json:"enabled,omitempty"`
 	Lifetime  badoption.Duration `json:"lifetime,omitempty"`
 	StateFile string             `json:"state_file,omitempty"`
+}
+
+// Hysteria2FakeTCPOptions carries the QUIC datagrams of Hysteria2 as TCP
+// segments instead of UDP: the kernel makes a real TCP handshake, then each
+// datagram goes out through a raw socket as one segment of that connection.
+type Hysteria2FakeTCPOptions struct {
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // Hysteria2InboundMultipath accepts the paths a client adds to its QUIC connection
@@ -280,6 +288,7 @@ type Hysteria2OutboundOptions struct {
 	DisableChromeParrot bool                        `json:"disable_chrome_parrot,omitempty"`
 	Realm               *Hysteria2Realm             `json:"realm,omitempty"`
 	Multipath           *Hysteria2OutboundMultipath `json:"multipath,omitempty"`
+	FakeTCP             *Hysteria2FakeTCPOptions    `json:"fake_tcp,omitempty"`
 
 	CarefulResume *Hysteria2CarefulResumeOptions `json:"careful_resume,omitempty"`
 

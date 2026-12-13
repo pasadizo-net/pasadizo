@@ -40,12 +40,14 @@ func RegisterInbound(registry *inbound.Registry) {
 
 type Inbound struct {
 	inbound.Adapter
+	ctx          context.Context
 	router       adapter.Router
 	logger       log.ContextLogger
 	listener     *listener.Listener
 	tlsConfig    tls.ServerConfig
 	service      *hysteria2.Service[int]
 	userNameList []string
+	fakeTCP      bool
 
 	carefulResume *congestion.CarefulResumeStore
 	budgetSocket  *brutalBudgetSocket
@@ -54,6 +56,12 @@ type Inbound struct {
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.Hysteria2InboundOptions) (adapter.Inbound, error) {
 	if options.TLS == nil || !options.TLS.Enabled {
 		return nil, C.ErrTLSRequired
+	}
+	if fakeTCPEnabled(options.FakeTCP) {
+		err := checkFakeTCPInbound(options)
+		if err != nil {
+			return nil, err
+		}
 	}
 	tlsConfig, err := tls.NewServer(ctx, logger, common.PtrValueOrDefault(options.TLS))
 	if err != nil {
@@ -121,6 +129,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	}
 	inbound := &Inbound{
 		Adapter: inbound.NewAdapter(C.TypeHysteria2, tag),
+		ctx:     ctx,
 		router:  router,
 		logger:  logger,
 		listener: listener.New(listener.Options{
@@ -129,6 +138,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 			Listen:  options.ListenOptions,
 		}),
 		tlsConfig: tlsConfig,
+		fakeTCP:   fakeTCPEnabled(options.FakeTCP),
 	}
 	var udpTimeout time.Duration
 	if options.UDPTimeout != 0 {
@@ -315,11 +325,24 @@ func (h *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		}
 		scope.Add(h.tlsConfig.Close)
 	}
-	packetConn, err := h.listener.ListenUDP()
+	var (
+		packetConn net.PacketConn
+		err        error
+	)
+	if h.fakeTCP {
+		packetConn, err = listenFakeTCP(h.ctx, h.listener, h.logger)
+	} else {
+		packetConn, err = h.listener.ListenUDP()
+	}
 	if err != nil {
 		return err
 	}
 	scope.Add(h.listener.Close)
+	if h.fakeTCP {
+		// The service does not close a connection it did not open; added
+		// before it, so it closes after it.
+		scope.Add(packetConn.Close)
+	}
 	err = h.service.Start(packetConn)
 	if err != nil {
 		return err

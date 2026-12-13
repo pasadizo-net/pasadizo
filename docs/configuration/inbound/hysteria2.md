@@ -9,7 +9,8 @@ icon: material/alert-decagram
     :material-plus: [brutal_budget](#brutal_budget)  
     :material-plus: [brutal_budget.socket](#brutal_budgetsocket)  
     :material-plus: [bbr_policer_detection](#bbr_policer_detection)  
-    :material-plus: [multipath](#multipath)
+    :material-plus: [multipath](#multipath)  
+    :material-plus: [fake_tcp](#fake_tcp)
 
 !!! quote "Changes in sing-box 1.14.0"
 
@@ -79,6 +80,9 @@ icon: material/alert-decagram
     "http_client": {}
   },
   "multipath": {
+    "enabled": false
+  },
+  "fake_tcp": {
     "enabled": false
   }
 }
@@ -469,3 +473,19 @@ Path MTU discovery is not used on a multipath connection.
 #### multipath.enabled
 
 Announce the multipath extension (the `initial_max_path_id` transport parameter) to clients.
+
+#### fake_tcp
+
+!!! question "Pasadizo only"
+
+Serve clients that carry their QUIC datagrams as TCP segments, with [`fake_tcp`](/configuration/outbound/hysteria2/#fake_tcp) on the outbound, instead of over UDP. The inbound then listens on TCP port `listen_port` and serves only such clients; to serve clients over UDP as well, add a second Hysteria2 inbound without `fake_tcp` on the same port, since TCP and UDP ports are separate.
+
+The kernel accepts each TCP connection; after it, the inbound reads the client's segments from a raw socket and answers each datagram with one segment of the same connection, as the outbound does. The kernel's socket of each connection is kept with a TTL of 1 and its segments are dropped by Pasadizo's nftables table, as on the client. A connection that has received nothing for 2 minutes is closed. A connection whose first data is not a record of the carrier, such as an active probe's, is given back to the kernel, which closes it with a reset, as a server that closes without reading does.
+
+The firewall of the server must accept TCP to the port, as for any TCP server. Linux only, with `CAP_NET_RAW` and `CAP_NET_ADMIN`.
+
+Conflicts with `realm`, `multipath`, `netns`, `tcp_fast_open` and `tcp_multi_path`. `initial_packet_size` may be at most 1423, or 1415 with `obfs`, and the `max_packet_size` of `gecko` at most 1423.
+
+#### fake_tcp.enabled
+
+Serve fake TCP instead of UDP.
