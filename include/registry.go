@@ -27,6 +27,7 @@ import (
 	"github.com/pasadizo-net/pasadizo/protocol/gost"
 	"github.com/pasadizo-net/pasadizo/protocol/group"
 	"github.com/pasadizo-net/pasadizo/protocol/http"
+	"github.com/pasadizo-net/pasadizo/protocol/icmptunnel"
 	"github.com/pasadizo-net/pasadizo/protocol/masque"
 	"github.com/pasadizo-net/pasadizo/protocol/mixed"
 	"github.com/pasadizo-net/pasadizo/protocol/naive"
@@ -73,6 +74,7 @@ func InboundRegistry() *inbound.Registry {
 	vless.RegisterInbound(registry)
 	anytls.RegisterInbound(registry)
 	dnstunnel.RegisterInbound(registry)
+	icmptunnel.RegisterInbound(registry)
 
 	registerQUICInbounds(registry)
 	registerCloudflaredInbound(registry)
@@ -99,6 +101,7 @@ func OutboundRegistry() *outbound.Registry {
 	http.RegisterOutbound(registry)
 	gost.RegisterOutbound(registry)
 	dnstunnel.RegisterOutbound(registry)
+	icmptunnel.RegisterOutbound(registry)
 	shadowsocks.RegisterOutbound(registry)
 	snell.RegisterOutbound(registry)
 	vmess.RegisterOutbound(registry)

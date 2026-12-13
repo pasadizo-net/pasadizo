@@ -187,6 +187,7 @@ nav:
           - Cloudflared: configuration/inbound/cloudflared.md
           - Tailcat: configuration/inbound/tailcat.md
           - DNS tunnel: configuration/inbound/dnstunnel.md
+          - ICMP Tunnel: configuration/inbound/icmp-tunnel.md
       - Outbound:
           - configuration/outbound/index.md
           - Direct: configuration/outbound/direct.md
@@ -216,6 +217,7 @@ nav:
           - Fallback: configuration/outbound/fallback.md
           - gost: configuration/outbound/gost.md
           - DNS tunnel: configuration/outbound/dnstunnel.md
+          - ICMP Tunnel: configuration/outbound/icmp-tunnel.md
       - Service:
           - configuration/service/index.md
           - sing-box API: configuration/service/api.md

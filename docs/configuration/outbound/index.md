@@ -44,6 +44,7 @@
 | `naive`        | [NaiveProxy](./naive/)          |
 | `gost`         | [gost](./gost/)                 |
 | `dnstunnel`    | [DNS tunnel](./dnstunnel/)      |
+| `icmp-tunnel`  | [ICMP Tunnel](./icmp-tunnel/)   |
 
 #### tag
 

@@ -33,6 +33,7 @@ Pasadizo ("secret passage" in Spanish) is a proxy platform derived from [sing-bo
 | A reload (`SIGHUP`) that changes only outbounds keeps the open connections: an unchanged outbound is kept, a changed one gets a new instance, and the old instance is closed when its connections have ended or after a drain timeout. Groups keep their selection and health | `kill -HUP`, `systemctl reload`, `pasadizo run --reload-drain-timeout` | [docs/configuration/reload.md](../docs/configuration/reload.md#outbounds-are-replaced-in-place) |
 | `gost` outbound: a node of a gost v3 chain, an `http` handler on an `mtls` or `mtcp` listener (smux, HTTP `CONNECT`), chained with `detour` | `"type": "gost"` | [docs/configuration/outbound/gost.md](../docs/configuration/outbound/gost.md) |
 | `dnstunnel` outbound and inbound: a tunnel in DNS queries and answers through recursive resolvers, on dnstt's design (KCP, Noise NK, smux), with XDNS's alphabet that does not look like base32, caps on name and label length, `TXT`, `A`, `AAAA` and `CNAME` answers, several resolvers (UDP, TCP, DoT, DoH) weighted by health and duplicate queries under loss. The last member of a fallback group, for a shutdown that leaves only DNS | `"type": "dnstunnel"` | [docs/configuration/outbound/dnstunnel.md](../docs/configuration/outbound/dnstunnel.md) |
+| `icmp-tunnel` inbound and outbound: TCP in ICMP echo messages for a route that passes only ICMP, after WatTunnel: several ICMP identifiers, a delay-based send rate, selective acknowledgements, XOR parity on loss, AEAD with a masked header, a reverse mode, and an nftables rule that stops the server's kernel from echoing the tunnel back | `"type": "icmp-tunnel"` | [docs/configuration/outbound/icmp-tunnel.md](../docs/configuration/outbound/icmp-tunnel.md) |
 | Outbound groups do not fail over when the proxy server answered but could not reach the destination | `adapter.DestinationError` | [docs/configuration/outbound/gost.md](../docs/configuration/outbound/gost.md) |
 | Several QUIC connections per Hysteria2 outbound, so one exit is not limited by one connection | `"connections": 4` on a `hysteria2` outbound | [docs/configuration/outbound/hysteria2.md](../docs/configuration/outbound/hysteria2.md) |
 | Careful Resume (RFC 9959) for Hysteria2: a new connection to a peer that an earlier one measured starts BBR from half the saved bottleneck bandwidth, not from slow start, and retreats safely when the path has changed | `"careful_resume": {"enabled": true}` on a `hysteria2` inbound or outbound | [docs/configuration/inbound/hysteria2.md](../docs/configuration/inbound/hysteria2.md#careful_resume) |
@@ -83,7 +84,7 @@ TCP Brutal on a multiplexed connection is not in the workflow, because it needs 
 
 What only Pasadizo reads. Upstream decodes a configuration strictly, so each of these makes upstream refuse the whole file (`json: unknown field` or `unknown outbound type`), while Pasadizo reads every upstream file:
 
-- Outbound types `loadbalance`, `fallback` and `gost`.
+- Outbound types `loadbalance`, `fallback`, `gost` and `icmp-tunnel`, and the inbound type `icmp-tunnel`.
 - The V2Ray transport type `xhttp`.
 - `experimental.metrics` and `experimental.group_webhook`.
 - `careful_resume`, `brutal_policing_aware`, `brutal_budget`, `bbr_policer_detection` and `connections` on `hysteria2`; `timeout` on `urltest`; `fair_share` in a route action; `auth_exempt_source_ip_cidr` and `concealed_auth` on `http`; `concealed_auth`, `address` and `warp` on the MASQUE endpoints.
@@ -96,6 +97,7 @@ What an upstream peer cannot use:
 - An inbound with `concealed_auth` accepts an upstream client only with Basic credentials from `users`; without them the upstream client gets the decoy answer.
 - `multipath` (not released yet) needs Pasadizo on both sides.
 - `gost` talks to gost servers, not to sing-box.
+- `icmp-tunnel` needs Pasadizo on both sides.
 
 Where Pasadizo behaves differently with an upstream configuration: an outbound group does not count a failure of its member when the proxy server answered but could not reach the destination, and a `urltest` group really tests every `interval`, where upstream skips every other round and so tests at twice its `interval`. The uTLS fingerprint `chrome` (and an empty one) sends the ClientHello of Chrome 158, where upstream sends that of Chrome 133.
 
