@@ -86,7 +86,7 @@ The response is in the Prometheus text format, version 0.0.4. The Clash API's `G
 | `sing_box_inbound_connections_total`        | counter | `inbound`, `network` | Connections accepted per inbound; `network` is `tcp` or `udp`       |
 | `sing_box_inbound_errors_total`             | counter | `inbound`           | Inbound connections that failed to route or to dial their outbound   |
 | `sing_box_outbound_dials_total`             | counter | `outbound`          | Dials through the outbound                                           |
-| `sing_box_outbound_dial_errors_total`       | counter | `outbound`          | Failed dials through the outbound                                    |
+| `sing_box_outbound_dial_errors_total`       | counter | `outbound`, `kind`  | Failed dials through the outbound; `kind` is `destination` when the outbound's server answered and could not reach the destination (an HTTP CONNECT 503 or 403, a Hysteria2 server's error), else `path` |
 | `sing_box_outbound_dial_duration_seconds`   | histogram | `outbound`        | Duration of dials through the outbound, failed ones included         |
 | `sing_box_egress_guard_blocked_total`      | counter | `outbound`, `network`, `port` | Connections that [`route.egress_guard`](/configuration/route/#egress_guard) refused; `outbound` is `dns/<tag>`, `ntp` or `http-client/<tag>` for those components |
 | `sing_box_egress_guard_recent`             | gauge   | `outbound`, `network`, `address`, `port`, `domain`, `url` | Refusals per destination, while the last one is less than 10 minutes old |
@@ -145,9 +145,11 @@ groups:
           sum by (inbound) (rate(sing_box_inbound_errors_total[5m]))
             / sum by (inbound) (rate(sing_box_inbound_connections_total[5m])) > 0.2
         for: 10m
-      # An outbound keeps failing to dial.
+      # An outbound keeps failing to dial for a reason of its own path. A
+      # destination error is the server's answer for a destination it cannot
+      # reach, such as a name that does not resolve: clients cause those.
       - alert: PasadizoOutboundDialErrors
-        expr: rate(sing_box_outbound_dial_errors_total[5m]) > 0.1
+        expr: rate(sing_box_outbound_dial_errors_total{kind="path"}[5m]) > 0.1
         for: 10m
       # p99 dial latency of an outbound above 5s.
       - alert: PasadizoOutboundSlowDials

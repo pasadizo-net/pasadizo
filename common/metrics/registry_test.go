@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"testing"
@@ -62,6 +63,22 @@ func TestDialHistogram(t *testing.T) {
 	require.Equal(t, uint64(2), dial.Errors)
 	require.Equal(t, []uint64{1, 1, 1, 2, 2, 2, 3, 3, 3, 4}, dial.Buckets)
 	require.InDelta(t, 63.31, dial.Sum, 0.1)
+}
+
+func TestDialDestinationErrors(t *testing.T) {
+	t.Parallel()
+	registry := NewRegistry()
+	now := time.Now()
+	registry.ObserveDial("out", now, nil)
+	registry.ObserveDial("out", now, errors.New("i/o timeout"))
+	registry.ObserveDial("out", now, adapter.NewDestinationError(errors.New("CONNECT a:443: 503 Service Unavailable")))
+	registry.ObserveDial("out", now, fmt.Errorf("open connection: %w", adapter.NewDestinationError(errors.New("remote error"))))
+
+	snapshot := registry.Snapshot()
+	require.Len(t, snapshot.Dials, 1)
+	require.Equal(t, uint64(4), snapshot.Dials[0].Dials)
+	require.Equal(t, uint64(3), snapshot.Dials[0].Errors)
+	require.Equal(t, uint64(2), snapshot.Dials[0].DestinationErrors)
 }
 
 func TestCountersAreMonotonicUnderConcurrency(t *testing.T) {

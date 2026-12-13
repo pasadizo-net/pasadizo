@@ -332,9 +332,10 @@ func writeMetrics(writer io.Writer, snapshot *metricsSnapshot) {
 	for _, dial := range counters.Dials {
 		w.sample("sing_box_outbound_dials_total", []string{"outbound", dial.Outbound}, strconv.FormatUint(dial.Dials, 10))
 	}
-	w.header("sing_box_outbound_dial_errors_total", "counter", "Failed dials through each outbound.")
+	w.header("sing_box_outbound_dial_errors_total", "counter", "Failed dials through each outbound; kind is destination when the server answered and could not reach the destination, else path.")
 	for _, dial := range counters.Dials {
-		w.sample("sing_box_outbound_dial_errors_total", []string{"outbound", dial.Outbound}, strconv.FormatUint(dial.Errors, 10))
+		w.sample("sing_box_outbound_dial_errors_total", []string{"outbound", dial.Outbound, "kind", "path"}, strconv.FormatUint(dial.Errors-dial.DestinationErrors, 10))
+		w.sample("sing_box_outbound_dial_errors_total", []string{"outbound", dial.Outbound, "kind", "destination"}, strconv.FormatUint(dial.DestinationErrors, 10))
 	}
 	w.header("sing_box_outbound_dial_duration_seconds", "histogram", "Duration of dials through each outbound, failed ones included.")
 	for _, dial := range counters.Dials {

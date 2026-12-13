@@ -28,11 +28,12 @@ func TestWriteMetrics(t *testing.T) {
 			},
 			Dials: []boxMetrics.DialSnapshot{
 				{
-					Outbound: "hy2-1",
-					Dials:    10,
-					Errors:   2,
-					Buckets:  []uint64{1, 3, 6, 8, 8, 9, 9, 9, 10, 10},
-					Sum:      12.5,
+					Outbound:          "hy2-1",
+					Dials:             10,
+					Errors:            2,
+					DestinationErrors: 1,
+					Buckets:           []uint64{1, 3, 6, 8, 8, 9, 9, 9, 10, 10},
+					Sum:               12.5,
 				},
 			},
 		},
@@ -165,9 +166,10 @@ sing_box_inbound_errors_total{inbound="in-8080"} 7
 # HELP sing_box_outbound_dials_total Dials through each outbound.
 # TYPE sing_box_outbound_dials_total counter
 sing_box_outbound_dials_total{outbound="hy2-1"} 10
-# HELP sing_box_outbound_dial_errors_total Failed dials through each outbound.
+# HELP sing_box_outbound_dial_errors_total Failed dials through each outbound; kind is destination when the server answered and could not reach the destination, else path.
 # TYPE sing_box_outbound_dial_errors_total counter
-sing_box_outbound_dial_errors_total{outbound="hy2-1"} 2
+sing_box_outbound_dial_errors_total{outbound="hy2-1",kind="path"} 1
+sing_box_outbound_dial_errors_total{outbound="hy2-1",kind="destination"} 1
 # HELP sing_box_outbound_dial_duration_seconds Duration of dials through each outbound, failed ones included.
 # TYPE sing_box_outbound_dial_duration_seconds histogram
 sing_box_outbound_dial_duration_seconds_bucket{outbound="hy2-1",le="0.05"} 1

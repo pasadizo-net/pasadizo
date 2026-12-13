@@ -43,10 +43,14 @@ type inboundKey struct {
 }
 
 type dialStatistics struct {
-	dials   atomic.Uint64
-	errors  atomic.Uint64
-	buckets [len(dialBucketBounds) + 1]atomic.Uint64 // the last one is +Inf
-	sumNano atomic.Int64
+	dials  atomic.Uint64
+	errors atomic.Uint64
+	// destinationErrors counts the errors among errors that are destination
+	// errors: the outbound's server answered and could not reach the
+	// destination (adapter.DestinationError).
+	destinationErrors atomic.Uint64
+	buckets           [len(dialBucketBounds) + 1]atomic.Uint64 // the last one is +Inf
+	sumNano           atomic.Int64
 }
 
 func NewRegistry() *Registry {
@@ -91,7 +95,9 @@ func (r *Registry) InboundError(inbound string, err error) {
 	loadCounter(&r.errors, inbound).Add(1)
 }
 
-// ObserveDial records one dial through the outbound with the tag.
+// ObserveDial records one dial through the outbound with the tag. A
+// destination error counts as an error and is told apart, see
+// DialSnapshot.DestinationErrors.
 func (r *Registry) ObserveDial(tag string, start time.Time, err error) {
 	if r == nil {
 		return
@@ -101,6 +107,9 @@ func (r *Registry) ObserveDial(tag string, start time.Time, err error) {
 	statistics.dials.Add(1)
 	if err != nil {
 		statistics.errors.Add(1)
+		if adapter.IsDestinationError(err) {
+			statistics.destinationErrors.Add(1)
+		}
 	}
 	bucket := len(dialBucketBounds)
 	for i, bound := range dialBucketBounds {
@@ -159,7 +168,11 @@ type InboundErrorSnapshot struct {
 type DialSnapshot struct {
 	Outbound string
 	Dials    uint64
-	Errors   uint64
+	// Errors counts every failed dial, DestinationErrors those of them whose
+	// server answered and could not reach the destination, such as the 503 of
+	// an HTTP CONNECT proxy: they say nothing about the path to the server.
+	Errors            uint64
+	DestinationErrors uint64
 	// Buckets are cumulative counts for DialDurationBuckets, then +Inf.
 	Buckets []uint64
 	Sum     float64
@@ -214,7 +227,10 @@ func (r *Registry) Snapshot() Snapshot {
 			dial.Buckets[i] = cumulative
 		}
 		dial.Dials = max(statistics.dials.Load(), cumulative)
-		dial.Errors = statistics.errors.Load()
+		// destination errors before errors, so that a dial that fails in
+		// between cannot make them more than the errors
+		dial.DestinationErrors = statistics.destinationErrors.Load()
+		dial.Errors = max(statistics.errors.Load(), dial.DestinationErrors)
 		snapshot.Dials = append(snapshot.Dials, dial)
 		return true
 	})
