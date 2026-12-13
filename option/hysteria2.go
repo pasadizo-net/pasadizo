@@ -290,6 +290,11 @@ type Hysteria2OutboundOptions struct {
 	Multipath           *Hysteria2OutboundMultipath `json:"multipath,omitempty"`
 	FakeTCP             *Hysteria2FakeTCPOptions    `json:"fake_tcp,omitempty"`
 
+	// EagerConnect sends the request of a TCP connection when it is dialed and
+	// waits for the server's answer, instead of sending it with the first
+	// payload and reading the answer with the first read.
+	EagerConnect bool `json:"eager_connect,omitempty"`
+
 	CarefulResume *Hysteria2CarefulResumeOptions `json:"careful_resume,omitempty"`
 
 	// BrutalPolicingAware makes Brutal lower its rate when the path cannot carry

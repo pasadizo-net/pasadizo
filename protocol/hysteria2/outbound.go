@@ -49,6 +49,8 @@ type Outbound struct {
 	clients []*hysteria2.Client
 	next    atomic.Uint32
 
+	eagerConnect bool
+
 	carefulResume *congestion.CarefulResumeStore
 	budgetSocket  *brutalBudgetSocket
 }
@@ -223,6 +225,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		clients:       clients,
 		carefulResume: carefulResume,
 		budgetSocket:  budgetSocket,
+		eagerConnect:  options.EagerConnect,
 	}, nil
 }
 
@@ -287,7 +290,16 @@ func (h *Outbound) DialContext(ctx context.Context, network string, destination 
 	switch N.NetworkName(network) {
 	case N.NetworkTCP:
 		h.logger.InfoContext(ctx, "outbound connection to ", destination)
-		return h.pickClient().DialConn(ctx, destination)
+		conn, err := h.pickClient().DialConn(ctx, destination)
+		if err != nil || !h.eagerConnect {
+			return conn, err
+		}
+		err = connectEagerly(ctx, conn)
+		if err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return conn, nil
 	case N.NetworkUDP:
 		conn, err := h.ListenPacket(ctx, destination)
 		if err != nil {
