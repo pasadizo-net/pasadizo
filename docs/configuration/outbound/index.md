@@ -43,6 +43,7 @@
 | `fallback`     | [Fallback](./fallback/)         |
 | `naive`        | [NaiveProxy](./naive/)          |
 | `gost`         | [gost](./gost/)                 |
+| `dnstunnel`    | [DNS tunnel](./dnstunnel/)      |
 
 #### tag
 

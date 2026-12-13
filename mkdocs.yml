@@ -186,6 +186,7 @@ nav:
           - TProxy: configuration/inbound/tproxy.md
           - Cloudflared: configuration/inbound/cloudflared.md
           - Tailcat: configuration/inbound/tailcat.md
+          - DNS tunnel: configuration/inbound/dnstunnel.md
       - Outbound:
           - configuration/outbound/index.md
           - Direct: configuration/outbound/direct.md
@@ -214,6 +215,7 @@ nav:
           - LoadBalance: configuration/outbound/loadbalance.md
           - Fallback: configuration/outbound/fallback.md
           - gost: configuration/outbound/gost.md
+          - DNS tunnel: configuration/outbound/dnstunnel.md
       - Service:
           - configuration/service/index.md
           - sing-box API: configuration/service/api.md
