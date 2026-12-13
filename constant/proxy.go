@@ -47,6 +47,7 @@ const (
 	TypeACME               = "acme"
 	TypeCloudflareOriginCA = "cloudflare-origin-ca"
 	TypeGost               = "gost"
+	TypeDNSTunnel          = "dnstunnel"
 	TypeICMPTunnel         = "icmp-tunnel"
 )
 
@@ -114,6 +115,8 @@ func ProxyDisplayName(proxyType string) string {
 		return "Hysteria2"
 	case TypeGost:
 		return "gost"
+	case TypeDNSTunnel:
+		return "DNS tunnel"
 	case TypeICMPTunnel:
 		return "ICMP Tunnel"
 	case TypeAnyTLS:

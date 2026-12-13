@@ -6,7 +6,8 @@
     :material-plus: [brutal_budget](#brutal_budget)  
     :material-plus: [brutal_budget.socket](#brutal_budgetsocket)  
     :material-plus: [bbr_policer_detection](#bbr_policer_detection)  
-    :material-plus: [multipath](#multipath)
+    :material-plus: [multipath](#multipath)  
+    :material-plus: [fake_tcp](#fake_tcp)
 
 !!! quote "Changes in sing-box 1.14.0"
 
@@ -86,6 +87,9 @@
         ... // Dial Fields
       }
     ]
+  },
+  "fake_tcp": {
+    "enabled": false
   },
 
   ... // Dial Fields
@@ -535,6 +539,30 @@ The server follows the same rule, so no traffic goes over a metered backup path 
 The bandwidth Brutal sends at on this path, in Mbps, when the outbound uses Brutal.
 
 The path uses BBR if empty. The outbound's `up_mbps` is the upper limit.
+
+#### fake_tcp
+
+!!! question "Pasadizo only"
+
+Carry the QUIC datagrams of the connection as TCP segments instead of UDP, for a path that drops UDP but passes TCP. The server needs [`fake_tcp`](/configuration/inbound/hysteria2/#fake_tcp) on its Hysteria2 inbound, which listens on TCP port `server_port`: this is a Pasadizo extension, which the official Hysteria2 server and sing-box do not have.
+
+The kernel opens a real TCP connection to the server with the outbound's Dial Fields, so every NAT and connection tracker on the path, such as a home router, sees a complete handshake. After it, each QUIC datagram goes out through a raw socket as one segment of that connection, with flags ACK and PSH: the sequence number starts where the kernel's handshake left it and grows by the bytes sent, and the acknowledgment number is the end of the last segment received, so a tracker that checks the window accepts the segments. Each segment carries the timestamp option when the handshake negotiated it (with the kernel's timestamp clock, and the peer's last timestamp as the echo), and announces a window of 8 MiB, scaled with the handshake's window scale. The datagram is inside one TLS 1.2 application data record (5 bytes, `17 03 03` and the length), so the first bytes of the TCP payload look like TLS: the fully-encrypted-traffic rule that China's filter used in 2023 exempts a payload that starts so. The receiver splits a payload into records, so a segment that generic receive offload joined with the next ones is read whole.
+
+The kernel's own socket stays open, so that its port stays taken and the server's segments find a socket. It cannot follow the data that the raw socket sent, so what it would send (acknowledgments and challenge acknowledgments) must not leave the host: Pasadizo sets the socket's TTL and hop limit to 1, and adds the port to an nftables table of its own, `inet pasadizo_faketcp_<pid>`, whose chain drops the TCP segments with TTL 1 from these ports at the priority of the raw table, before connection tracking, so they never change the state of the host's own connection tracking either. A drop in nftables is final whatever other tables accept, so no other ruleset lets them out. The table goes when the last fake TCP connection of the process closes; a table that a crashed process left is deleted at the next start. The raw segments leave with the system's TTL and are not matched.
+
+A reset or a FIN from the path is ignored: a censor can forge one, and QUIC closes a dead connection by its idle timeout. A new QUIC connection opens a new TCP connection.
+
+QUIC sends one packet per datagram on it, never a larger buffer with segmentation offload (GSO), and no ECN. One segment of 1500 bytes carries a datagram of at most 1443 bytes over IPv4 and 1423 bytes over IPv6 (with timestamps; 12 more without), 12 to 32 bytes less than UDP. A larger datagram is dropped as on a path with that MTU, so path MTU discovery settles under it. `initial_packet_size` may be at most 1423, or 1415 with `obfs`, and the `max_packet_size` of `gecko` at most 1423.
+
+Linux only. Pasadizo needs `CAP_NET_RAW` for the raw socket and `CAP_NET_ADMIN` for the nftables table and for `TCP_REPAIR`, which reads the sequence numbers after the handshake: run it as root, or give it both with `AmbientCapabilities=` in its systemd unit.
+
+Conflicts with `server_ports`, `realm`, `multipath`, `detour`, `netns`, `tcp_fast_open` and `tcp_multi_path`.
+
+What it does not do: it never sends a segment again, so a middlebox that reassembles the TCP stream sees a gap for every lost datagram; and it does not imitate a TLS handshake, so the stream starts with application data.
+
+#### fake_tcp.enabled
+
+Carry the connection over fake TCP.
 
 ### Dial Fields
 

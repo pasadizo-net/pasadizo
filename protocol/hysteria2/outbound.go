@@ -106,6 +106,14 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if err != nil {
 		return nil, err
 	}
+	clientDialer := outboundDialer
+	if fakeTCPEnabled(options.FakeTCP) {
+		err = checkFakeTCPOutbound(options)
+		if err != nil {
+			return nil, err
+		}
+		clientDialer = &fakeTCPDialer{Dialer: outboundDialer, logger: logger}
+	}
 	var realmOptions *realm.Options
 	if options.Realm != nil {
 		var queryOptions adapter.DNSQueryOptions
@@ -165,7 +173,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	clientOptions := hysteria2.ClientOptions{
 		Context:            ctx,
-		Dialer:             outboundDialer,
+		Dialer:             clientDialer,
 		Logger:             logger,
 		BrutalDebug:        options.BrutalDebug,
 		ServerAddress:      options.ServerOptions.Build(),
