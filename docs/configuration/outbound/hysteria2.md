@@ -7,7 +7,8 @@
     :material-plus: [brutal_budget.socket](#brutal_budgetsocket)  
     :material-plus: [bbr_policer_detection](#bbr_policer_detection)  
     :material-plus: [multipath](#multipath)  
-    :material-plus: [fake_tcp](#fake_tcp)
+    :material-plus: [fake_tcp](#fake_tcp)  
+    :material-plus: [eager_connect](#eager_connect)
 
 !!! quote "Changes in sing-box 1.14.0"
 
@@ -91,6 +92,7 @@
   "fake_tcp": {
     "enabled": false
   },
+  "eager_connect": false,
 
   ... // Dial Fields
 }
@@ -563,6 +565,22 @@ What it does not do: it never sends a segment again, so a middlebox that reassem
 #### fake_tcp.enabled
 
 Carry the connection over fake TCP.
+
+#### eager_connect
+
+!!! question "Pasadizo only"
+
+Send the request of a TCP connection when it is dialed, and wait for the server's answer, before the dial returns.
+
+Without it, as in Hysteria2 and sing-box, the request goes out with the first payload and the server's answer is read with the first read. The dial then returns as soon as the QUIC connection is there, which says neither whether the server reached the destination nor whether the server still answers: a destination the server cannot open shows only as an error on the first read, and on a QUIC connection that died without a sign the connection waits for the QUIC idle timeout.
+
+With it, the dial takes one round trip to the server more, the same as the CONNECT of an HTTP proxy, and then:
+
+- a destination that the server could not open fails the dial with a destination error (`kind="destination"` in [`sing_box_outbound_dial_errors_total`](/configuration/experimental/metrics/)), on which groups do not fail over;
+- a server that does not answer fails the dial at the end of its context, so that the [`race_delay`](/configuration/outbound/fallback/#race_delay) of a fallback group races the connection on its next member;
+- the dial duration in the metrics is the time to the server's answer.
+
+The client's first payload then waits for that round trip; use it on a member of a fallback group with `race_delay`, or where the metrics of the outbound matter more than the first round trip.
 
 ### Dial Fields
 

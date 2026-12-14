@@ -13525,6 +13525,9 @@
             "fake_tcp": {
               "$ref": "#/$defs/Hysteria2FakeTCPOptions"
             },
+            "eager_connect": {
+              "type": "boolean"
+            },
             "careful_resume": {
               "$ref": "#/$defs/Hysteria2CarefulResumeOptions"
             },
